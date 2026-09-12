@@ -4,7 +4,7 @@ import 'api.dart';
 import 'sistema.dart';
 
 /// Versión de esta build. Súbela junto con la del panel admin en cada release.
-const appVersion = '1.3.14';
+const appVersion = '1.3.15';
 
 const _navy = Color(0xFF0A1E3C);
 const _gold = Color(0xFFFFC107);

@@ -40,6 +40,7 @@ class ServicioChofer : Service() {
     companion object {
         const val CANAL_VIAJES = "taxixpress_viajes"
         const val CANAL_ACTIVO = "taxixpress_activo"
+        const val CANAL_AYUDAS = "taxixpress_ayudas"
         const val ID_ACTIVO = 1001
         const val PREFS = "taxixpress"
         var activo = false
@@ -56,6 +57,7 @@ class ServicioChofer : Service() {
     private var base: String? = null
     private var ultimaRevAct = 0L
     private val notificados = HashSet<String>()
+    private val vistosAyuda = HashSet<Long>()
 
     // Burbuja flotante
     private var wm: WindowManager? = null
@@ -119,6 +121,7 @@ class ServicioChofer : Service() {
             if (burbuja == null) crearBurbuja()
             revisarEstado()
             revisar()
+            revisarAyudas()
             // Actualización en segundo plano (cada 10 min)
             val ahora = System.currentTimeMillis()
             val b = base
@@ -166,6 +169,65 @@ class ServicioChofer : Service() {
             } catch (_: Exception) {
             }
         }
+    }
+
+    // Avisa de otros choferes que piden ayuda en la vía.
+    private fun revisarAyudas() {
+        val t = token ?: return
+        val b = base ?: return
+        // El chofer puede desactivar estos avisos.
+        if (prefs().getString("ayuda_avisos", "1") == "0") return
+        exec.execute {
+            try {
+                val url = URL("$b/driver/ayuda/activas")
+                val c = url.openConnection() as HttpURLConnection
+                c.setRequestProperty("Authorization", "Bearer $t")
+                c.connectTimeout = 8000
+                c.readTimeout = 8000
+                if (c.responseCode == 200) {
+                    val txt = c.inputStream.bufferedReader().use { it.readText() }
+                    val arr = JSONArray(txt)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val id = o.optLong("id", 0)
+                        if (id > 0 && vistosAyuda.add(id)) {
+                            val nombre = o.optString("nombre", "Un chofer")
+                            val tel = o.optString("telefono", "")
+                            notificarAyuda(id, tel, "🆘 $nombre pide ayuda",
+                                if (tel.isEmpty()) "Un chofer necesita ayuda en la vía."
+                                else "Teléfono: $tel · Toca para llamar")
+                        }
+                    }
+                }
+                c.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun notificarAyuda(id: Long, telefono: String, titulo: String, texto: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val intent = if (telefono.isNotEmpty())
+            Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + telefono.replace(" ", "")))
+        else
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pi = PendingIntent.getActivity(this, (id + 5000).toInt(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(this, CANAL_AYUDAS)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(titulo)
+            .setContentText(texto)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(texto))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setAutoCancel(true)
+            .setVibrate(longArrayOf(0, 700, 250, 700))
+            .setContentIntent(pi)
+            .build()
+        nm.notify((id + 5000).toInt(), n)
     }
 
     private fun revisar() {
@@ -451,6 +513,10 @@ class ServicioChofer : Service() {
             val activo = NotificationChannel(CANAL_ACTIVO, "Servicio activo",
                 NotificationManager.IMPORTANCE_LOW)
             nm.createNotificationChannel(activo)
+            val ayudas = NotificationChannel(CANAL_AYUDAS, "Ayuda en la vía",
+                NotificationManager.IMPORTANCE_HIGH)
+            ayudas.enableVibration(true)
+            nm.createNotificationChannel(ayudas)
         }
     }
 

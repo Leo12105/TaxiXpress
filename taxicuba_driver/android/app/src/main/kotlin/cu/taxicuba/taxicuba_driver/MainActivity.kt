@@ -104,6 +104,17 @@ class MainActivity : FlutterActivity() {
                         if (url.isNotEmpty()) descargarEInstalar(url, res)
                         else res.error("url", "sin url", null)
                     }
+                    "setAvisosAyuda" -> {
+                        val on = llamada.argument<Boolean>("on") ?: true
+                        getSharedPreferences(ServicioChofer.PREFS, Context.MODE_PRIVATE).edit()
+                            .putString("ayuda_avisos", if (on) "1" else "0").apply()
+                        res.success(true)
+                    }
+                    "getAvisosAyuda" -> {
+                        val v = getSharedPreferences(ServicioChofer.PREFS, Context.MODE_PRIVATE)
+                            .getString("ayuda_avisos", "1")
+                        res.success(v != "0")
+                    }
                     else -> res.notImplemented()
                 }
             }

@@ -656,7 +656,8 @@ class _TabComisionesState extends State<TabComisiones> {
   final porcC = TextEditingController(), minC = TextEditingController(),
       recC = TextEditingController(), tarjetaC = TextEditingController(),
       telC = TextEditingController(), notaC = TextEditingController(),
-      montoInicialC = TextEditingController();
+      montoInicialC = TextEditingController(),
+      whatsappC = TextEditingController();
 
   @override
   void initState() {
@@ -673,6 +674,7 @@ class _TabComisionesState extends State<TabComisiones> {
       final c = await ApiAdmin.comision();
       final r = await ApiAdmin.recargas();
       final s = await ApiAdmin.saldos();
+      final w = primeraCarga ? await ApiAdmin.whatsapp() : '';
       if (!mounted) return;
       setState(() {
         cfg = c; recargas = r; saldos = s; error = null;
@@ -686,6 +688,7 @@ class _TabComisionesState extends State<TabComisiones> {
           notaC.text = '${c['datos_pago'] ?? ''}';
           saldoInicial = c['saldo_inicial_activo'] == true;
           montoInicialC.text = '${c['saldo_inicial_monto'] ?? 1000}';
+          whatsappC.text = w;
         }
       });
     } catch (e) {
@@ -751,6 +754,18 @@ class _TabComisionesState extends State<TabComisiones> {
                     labelText: 'Monto de bienvenida (CUP)', border: OutlineInputBorder()))),
           ]),
         ),
+        const SizedBox(height: 4),
+        _campo('Enlace del grupo de WhatsApp de choferes', whatsappC),
+        SizedBox(width: double.infinity, child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF25D366),
+              side: const BorderSide(color: Color(0xFF25D366)), padding: const EdgeInsets.all(12)),
+          onPressed: () async {
+            await ApiAdmin.guardarWhatsapp(whatsappC.text.trim());
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Enlace de WhatsApp guardado')));
+          },
+          icon: const Icon(Icons.chat), label: const Text('GUARDAR ENLACE DE WHATSAPP'))),
+        const SizedBox(height: 10),
         _campo('Número de tarjeta (para transferir)', tarjetaC),
         _campo('Número de teléfono (a transferir)', telC),
         _campo('Nota adicional (opcional)', notaC),

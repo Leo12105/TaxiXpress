@@ -41,6 +41,7 @@ INSERT OR IGNORE INTO config(clave,valor) VALUES
  ('pago_tarjeta',''),
  ('pago_telefono',''),
  ('datos_pago','Paga por Transfermóvil y sube el comprobante'),
+ ('whatsapp_choferes',''),
  ('saldo_inicial_activo','0'),
  ('saldo_inicial_monto','1000'),
  ('version_admin','1.3.0'),
@@ -71,6 +72,9 @@ for (const sql of [
   'ALTER TABLE trips ADD COLUMN comentario TEXT',
   'ALTER TABLE trips ADD COLUMN vehiculo TEXT',
   'ALTER TABLE trips ADD COLUMN pago TEXT',
+  'ALTER TABLE trips ADD COLUMN oDireccion TEXT',
+  'ALTER TABLE trips ADD COLUMN dDireccion TEXT',
+  `CREATE TABLE IF NOT EXISTS ayudas(id INTEGER PRIMARY KEY AUTOINCREMENT, driverId TEXT, nombre TEXT, telefono TEXT, lat REAL, lng REAL, creado INTEGER, activo INTEGER DEFAULT 1)`,
 ]) { try { db.exec(sql); } catch (_) {} }
 
 const app = express();
@@ -394,13 +398,14 @@ app.get('/driver/estado', auth, (req, res) => {
 
 // Cliente crea viaje
 app.post('/trips', auth, (req, res) => {
-  const { oLat, oLng, dLat, dLng, km, precio, vehiculo, pago } = req.body;
+  const { oLat, oLng, dLat, dLng, km, precio, vehiculo, pago, oDireccion, dDireccion } = req.body;
   if (oLat == null || dLat == null) return res.status(400).json({ error: 'faltan coords' });
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.u.uid);
-  const r = db.prepare(`INSERT INTO trips(clientId,clienteNombre,oLat,oLng,dLat,dLng,km,precio,vehiculo,pago,status,creado)
-    VALUES(?,?,?,?,?,?,?,?,?,?, 'buscando',?)`)
+  const r = db.prepare(`INSERT INTO trips(clientId,clienteNombre,oLat,oLng,dLat,dLng,km,precio,vehiculo,pago,oDireccion,dDireccion,status,creado)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?, 'buscando',?)`)
     .run(req.u.uid, u ? u.nombre : 'Cliente', oLat, oLng, dLat, dLng, km, precio,
-         vehiculo || 'auto', pago || 'efectivo', Date.now());
+         vehiculo || 'auto', pago || 'efectivo',
+         String(oDireccion || '').trim() || null, String(dDireccion || '').trim() || null, Date.now());
   const trip = db.prepare('SELECT * FROM trips WHERE id=?').get(r.lastInsertRowid);
   io.to('choferes').emit('nuevo_viaje', trip);
   res.json(trip);
@@ -413,6 +418,37 @@ app.post('/driver/pos', auth, (req, res) => {
   db.prepare('UPDATE drivers SET lat=?, lng=?, actualizado=? WHERE id=?')
     .run(lat, lng, Date.now(), req.u.uid);
   res.json({ ok: true });
+});
+
+// ---- Ayuda en la vía entre choferes ----
+app.post('/driver/ayuda', auth, (req, res) => {
+  const d = db.prepare('SELECT nombre,telefono,lat,lng,aprobado,COALESCE(rechazado,0) as rechazado FROM drivers WHERE id=?').get(req.u.uid);
+  if (!d || !d.aprobado || d.rechazado) return res.status(403).json({ error: 'no aprobado' });
+  // Cierra ayudas anteriores del mismo chofer.
+  db.prepare('UPDATE ayudas SET activo=0 WHERE driverId=?').run(req.u.uid);
+  const r = db.prepare('INSERT INTO ayudas(driverId,nombre,telefono,lat,lng,creado,activo) VALUES(?,?,?,?,?,?,1)')
+    .run(req.u.uid, d.nombre, d.telefono, d.lat, d.lng, Date.now());
+  io.emit('ayuda_nueva', { id: r.lastInsertRowid, nombre: d.nombre, telefono: d.telefono, lat: d.lat, lng: d.lng });
+  res.json({ ok: true, id: r.lastInsertRowid });
+});
+app.post('/driver/ayuda/cerrar', auth, (req, res) => {
+  db.prepare('UPDATE ayudas SET activo=0 WHERE driverId=? AND activo=1').run(req.u.uid);
+  res.json({ ok: true });
+});
+app.get('/driver/ayuda/activas', auth, (req, res) => {
+  const hace = Date.now() - 15 * 60 * 1000;
+  db.prepare('UPDATE ayudas SET activo=0 WHERE activo=1 AND creado < ?').run(hace);
+  const rows = db.prepare('SELECT id,driverId,nombre,telefono,lat,lng,creado FROM ayudas WHERE activo=1 AND driverId<>? ORDER BY creado DESC').all(req.u.uid);
+  res.json(rows);
+});
+app.get('/driver/mi-ayuda', auth, (req, res) => {
+  const a = db.prepare('SELECT * FROM ayudas WHERE driverId=? AND activo=1 ORDER BY creado DESC LIMIT 1').get(req.u.uid);
+  res.json(a || null);
+});
+
+// Enlace del grupo de WhatsApp de los choferes (lo configura el admin)
+app.get('/driver/whatsapp', auth, (req, res) => {
+  res.json({ url: cfg('whatsapp_choferes', '') });
 });
 
 // Choferes disponibles cerca (para el mapa del cliente)
@@ -777,6 +813,16 @@ app.post('/admin/comision', (req, res) => {
   if (datos_pago != null) setCfg('datos_pago', String(datos_pago));
   if (saldo_inicial_activo != null) setCfg('saldo_inicial_activo', saldo_inicial_activo ? '1' : '0');
   if (saldo_inicial_monto != null) setCfg('saldo_inicial_monto', String(Number(saldo_inicial_monto) || 0));
+  res.json({ ok: true });
+});
+// Enlace del grupo de WhatsApp de choferes
+app.get('/admin/whatsapp', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  res.json({ url: cfg('whatsapp_choferes', '') });
+});
+app.post('/admin/whatsapp', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  setCfg('whatsapp_choferes', String(req.body.url || '').trim());
   res.json({ ok: true });
 });
 

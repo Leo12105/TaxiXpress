@@ -21,4 +21,13 @@ class Sistema {
     if (url.trim().isEmpty) throw 'sin url';
     await _canal.invokeMethod('descargarEInstalar', {'url': url});
   }
+
+  /// Activa/desactiva las notificaciones de ayuda en la vía.
+  static Future<void> setAvisosAyuda(bool on) async {
+    try { await _canal.invokeMethod('setAvisosAyuda', {'on': on}); } catch (_) {}
+  }
+
+  static Future<bool> getAvisosAyuda() async {
+    try { return (await _canal.invokeMethod('getAvisosAyuda')) == true; } catch (_) { return true; }
+  }
 }

@@ -203,6 +203,8 @@
         </div>
         <label class="f">Nota adicional (opcional)</label>
         <textarea class="f" id="cDatos" rows="2" style="width:100%;resize:vertical"></textarea>
+        <label class="f" style="margin-top:10px">Enlace del grupo de WhatsApp de choferes</label>
+        <input class="f" id="cWhatsapp" style="width:100%" placeholder="https://chat.whatsapp.com/...">
         <button class="btn btn-gold" style="margin-top:12px" onclick="guardarComision()">Guardar</button>
         <p class="hint" id="cEstado" style="margin-top:8px"></p>
       </div>
@@ -408,6 +410,7 @@
     $('cPorc').value = c.comision_porc; $('cMin').value = c.saldo_minimo; $('cRec').value = c.recarga_minima;
     $('cTarjeta').value = c.pago_tarjeta||''; $('cTel').value = c.pago_telefono||'';
     $('cDatos').value = c.datos_pago||'';
+    try { const w = await fetch('admin/whatsapp',{headers:headers()}).then(r=>r.json()); $('cWhatsapp').value = w.url||''; } catch(e){}
     $('cEstado').textContent = `Comisión ${c.comision_porc}% · saldo mínimo ${c.saldo_minimo} · recarga mínima ${c.recarga_minima}`;
     await cargarRecargas();
     await cargarSaldos();
@@ -417,6 +420,7 @@
       comision_porc:Number($('cPorc').value), saldo_minimo:Number($('cMin').value),
       recarga_minima:Number($('cRec').value),
       pago_tarjeta:$('cTarjeta').value, pago_telefono:$('cTel').value, datos_pago:$('cDatos').value})});
+    await fetch('admin/whatsapp',{method:'POST',headers:headers(),body:JSON.stringify({url:$('cWhatsapp').value})});
     alert('Configuración guardada'); cargarComision();
   }
   async function cargarRecargas(){

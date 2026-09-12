@@ -59,11 +59,13 @@ class Api {
   static Future<Map<String, dynamic>> crearViaje(
       {required double oLat, required double oLng, required double dLat,
       required double dLng, required double km, required double precio,
-      String vehiculo = 'auto', String pago = 'efectivo'}) async {
+      String vehiculo = 'auto', String pago = 'efectivo',
+      String oDireccion = '', String dDireccion = ''}) async {
     final r = await http.post(Uri.parse('$base/trips'),
         headers: headers(),
         body: json.encode({'oLat': oLat, 'oLng': oLng, 'dLat': dLat, 'dLng': dLng,
-          'km': km, 'precio': precio, 'vehiculo': vehiculo, 'pago': pago}));
+          'km': km, 'precio': precio, 'vehiculo': vehiculo, 'pago': pago,
+          'oDireccion': oDireccion, 'dDireccion': dDireccion}));
     final j = json.decode(r.body);
     if (r.statusCode != 200) throw j['error'] ?? 'error viaje';
     return j;

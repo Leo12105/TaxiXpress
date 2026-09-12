@@ -82,6 +82,17 @@ class ApiAdmin {
         headers: headers(), body: json.encode(c));
   }
 
+  static Future<String> whatsapp() async {
+    final r = await http.get(Uri.parse('$base/admin/whatsapp'), headers: headers());
+    if (r.statusCode != 200) return '';
+    return (json.decode(r.body)['url'] ?? '').toString();
+  }
+
+  static Future<void> guardarWhatsapp(String url) async {
+    await http.post(Uri.parse('$base/admin/whatsapp'),
+        headers: headers(), body: json.encode({'url': url}));
+  }
+
   static Future<List<Map<String, dynamic>>> recargas() async {
     final r = await http.get(Uri.parse('$base/admin/recargas'), headers: headers())
         .timeout(const Duration(seconds: 20));

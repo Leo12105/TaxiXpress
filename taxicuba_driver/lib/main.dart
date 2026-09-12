@@ -12,6 +12,7 @@ import 'api.dart';
 import 'gps.dart';
 import 'telefono.dart';
 import 'servicio.dart';
+import 'sistema.dart';
 import 'actualizacion.dart';
 import 'splash.dart';
 
@@ -580,9 +581,9 @@ class Viaje {
   final String cliente;
   final String telefono;
   final LatLng origen;
-  final String origenTxt;
+  String origenTxt;
   final LatLng destino;
-  final String destinoTxt;
+  String destinoTxt;
   final double km;
   final double precio;
   final double min;
@@ -614,6 +615,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   double gananciasHoy = 0;
   bool cargando = false;
   bool sinConexion = false;
+  bool ayudaActiva = false;
   double saldo = 0, saldoMin = 500;
   Timer? timerPos;
   Timer? timerChequeo;
@@ -647,6 +649,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
     // Reporta mi posición cada 12 seg (para el mapa del cliente)
     Future.delayed(const Duration(seconds: 2), () => _reportarPos());
     timerPos = Timer.periodic(const Duration(seconds: 12), (_) => _reportarPos());
+    _cargarAyuda();
   }
 
   Future<void> _reportarPos() async {
@@ -712,20 +715,47 @@ class _PantallaChoferState extends State<PantallaChofer> {
   }
 
   Viaje _parse(Map m) {
+    final oLat = (m['oLat'] as num).toDouble();
+    final oLng = (m['oLng'] as num).toDouble();
+    final dLat = (m['dLat'] as num).toDouble();
+    final dLng = (m['dLng'] as num).toDouble();
+    final oDir = (m['oDireccion'] ?? '').toString().trim();
+    final dDir = (m['dDireccion'] ?? '').toString().trim();
     return Viaje(
       id: (m['id'] as num).toInt(),
       cliente: (m['clienteNombre'] ?? 'Cliente').toString(),
       telefono: (m['clienteTelefono'] ?? '').toString(),
-      origen: LatLng((m['oLat'] as num).toDouble(), (m['oLng'] as num).toDouble()),
-      origenTxt: '${m['oLat']}, ${m['oLng']}',
-      destino: LatLng((m['dLat'] as num).toDouble(), (m['dLng'] as num).toDouble()),
-      destinoTxt: '${m['dLat']}, ${m['dLng']}',
+      origen: LatLng(oLat, oLng),
+      origenTxt: oDir.isNotEmpty ? oDir : '${oLat.toStringAsFixed(5)}, ${oLng.toStringAsFixed(5)}',
+      destino: LatLng(dLat, dLng),
+      destinoTxt: dDir.isNotEmpty ? dDir : '${dLat.toStringAsFixed(5)}, ${dLng.toStringAsFixed(5)}',
       km: (m['km'] as num).toDouble(),
       precio: (m['precio'] as num).toDouble(),
       min: (m['km'] as num).toDouble() / 30 * 60,
       vehiculo: (m['vehiculo'] ?? 'auto').toString(),
       pago: (m['pago'] ?? 'efectivo').toString(),
     );
+  }
+
+  // Caché de direcciones ya resueltas (para no repetir la consulta)
+  final Map<String, String> _dirCache = {};
+  bool _pareceCoord(String s) => RegExp(r'^-?\d+(\.\d+)?,\s*-?\d+(\.\d+)?$').hasMatch(s.trim());
+
+  Future<void> _resolverDirecciones(List<Viaje> lista) async {
+    for (final v in lista) {
+      // Origen
+      if (_pareceCoord(v.origenTxt)) {
+        final k = 'o_${v.origen.latitude.toStringAsFixed(5)},${v.origen.longitude.toStringAsFixed(5)}';
+        final n = _dirCache[k] ?? await ApiChofer.reversa(v.origen.latitude, v.origen.longitude);
+        if (n.isNotEmpty) { _dirCache[k] = n; if (mounted) setState(() => v.origenTxt = n); }
+      }
+      // Destino
+      if (_pareceCoord(v.destinoTxt)) {
+        final k = 'd_${v.destino.latitude.toStringAsFixed(5)},${v.destino.longitude.toStringAsFixed(5)}';
+        final n = _dirCache[k] ?? await ApiChofer.reversa(v.destino.latitude, v.destino.longitude);
+        if (n.isNotEmpty) { _dirCache[k] = n; if (mounted) setState(() => v.destinoTxt = n); }
+      }
+    }
   }
 
   Future<void> _cargar() async {
@@ -739,6 +769,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
             .where((s) => !rechazados.contains(s.id))
             .toList();
       });
+      _resolverDirecciones(solicitudes);
     } catch (e) {
       if (mounted) setState(() => sinConexion = true);
     }
@@ -879,7 +910,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
               PolylineLayer(polylines: [Polyline(points: ruta, strokeWidth: 5, color: Colors.blue)]),
           MarkerLayer(markers: [
             Marker(point: miPos, width: 50, height: 50,
-                child: const Icon(Icons.local_taxi, color: Colors.green, size: 44)),
+                child: const Icon(Icons.location_on, color: Colors.green, size: 48)),
             Marker(point: v.origen, width: 45, height: 45,
                 child: const Icon(Icons.person_pin_circle, color: Colors.blue, size: 40)),
             Marker(point: v.destino, width: 40, height: 40,
@@ -958,6 +989,73 @@ class _PantallaChoferState extends State<PantallaChofer> {
     ]);
   }
 
+  Future<void> _cargarAyuda() async {
+    try {
+      final a = await ApiChofer.miAyuda();
+      if (mounted) setState(() => ayudaActiva = a != null);
+    } catch (_) {}
+  }
+
+  Future<void> _toggleAyuda() async {
+    if (ayudaActiva) {
+      await ApiChofer.cerrarAyuda();
+      setState(() => ayudaActiva = false);
+      snack('Ayuda cerrada.');
+      return;
+    }
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Pedir ayuda en la vía'),
+      content: const Text('Se avisará a TODOS los choferes con tu nombre y tu teléfono.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(context, true), child: const Text('Pedir ayuda')),
+      ]));
+    if (ok != true) return;
+    try {
+      await ApiChofer.pedirAyuda();
+      setState(() => ayudaActiva = true);
+      snack('Ayuda solicitada. Los choferes fueron avisados.');
+    } catch (e) { snack('No se pudo: $e'); }
+  }
+
+  Future<void> _abrirWhatsapp() async {
+    final url = await ApiChofer.whatsapp();
+    if (url.isEmpty) { snack('El grupo de WhatsApp aún no está configurado.'); return; }
+    await Sistema.abrirUrl(url);
+  }
+
+  Widget _barraSaldo() {
+    return GestureDetector(
+      onTap: () async {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RecargarSaldo()));
+        _cargarBilletera();
+      },
+      child: Container(
+        width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
+        color: (saldo < saldoMin) ? const Color(0xFFB00020) : CM.navy,
+        child: Row(children: [
+          Icon(saldo < saldoMin ? Icons.account_balance_wallet
+                  : (sinConexion ? Icons.wifi_off : Icons.check_circle),
+              color: saldo < saldoMin ? Colors.white : (sinConexion ? Colors.orange : Colors.green), size: 20),
+          const SizedBox(width: 8),
+          Expanded(child: Text(
+              saldo < saldoMin
+                  ? 'Saldo insuficiente: ${saldo.toStringAsFixed(0)} CUP. Toca para recargar'
+                  : (sinConexion ? 'Sin conexión — reintentando...' : 'Disponible · saldo ${saldo.toStringAsFixed(0)} CUP'),
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
+          if (saldo < saldoMin) const Icon(Icons.chevron_right, color: Colors.white),
+        ]),
+      ),
+    );
+  }
+
+  Widget _botonRedondo(IconData icono, String tip, Color color, VoidCallback onTap) {
+    return Material(color: color, shape: const CircleBorder(), elevation: 4,
+      child: Tooltip(message: tip, child: InkWell(onTap: onTap, customBorder: const CircleBorder(),
+        child: Padding(padding: const EdgeInsets.all(12), child: Icon(icono, color: Colors.white, size: 24)))));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -978,95 +1076,88 @@ class _PantallaChoferState extends State<PantallaChofer> {
       ),
       body: viajeActivo != null
           ? _vistaViaje()
-          : Column(children: [
-        GestureDetector(
-          onTap: () async {
-            await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RecargarSaldo()));
-            _cargarBilletera();
-          },
-          child: Container(
-            width: double.infinity, padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
-            color: (saldo < saldoMin) ? const Color(0xFFB00020) : CM.navy,
-            child: Row(children: [
-              Icon(saldo < saldoMin ? Icons.account_balance_wallet
-                      : (sinConexion ? Icons.wifi_off : Icons.check_circle),
-                  color: saldo < saldoMin ? Colors.white : (sinConexion ? Colors.orange : Colors.green), size: 20),
-              const SizedBox(width: 8),
-              Expanded(child: Text(
-                  saldo < saldoMin
-                      ? 'Saldo insuficiente: ${saldo.toStringAsFixed(0)} CUP. Toca para recargar'
-                      : (sinConexion ? 'Sin conexión — reintentando...' : 'Disponible · saldo ${saldo.toStringAsFixed(0)} CUP'),
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
-              if (saldo < saldoMin) const Icon(Icons.chevron_right, color: Colors.white),
+          : Stack(children: [
+              // Mapa a pantalla completa
+              Positioned.fill(
+                child: FlutterMap(
+                  key: const ValueKey('mapa-busqueda'),
+                  mapController: mapCtrl,
+                  options: const MapOptions(initialCenter: LatLng(23.1136, -82.3666), initialZoom: 12),
+                  children: [
+                    TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                        userAgentPackageName: 'cu.taxicuba.taxicuba_driver'),
+                    MarkerLayer(markers: [
+                      Marker(point: miPos, width: 50, height: 50,
+                          child: const Icon(Icons.location_on, color: Colors.green, size: 46)),
+                      ...solicitudes.map((s) => Marker(point: s.origen, width: 45, height: 45,
+                          child: const Icon(Icons.person_pin_circle, color: Colors.blue, size: 38))),
+                    ]),
+                  ],
+                ),
+              ),
+              // Barra de saldo (arriba)
+              Positioned(top: 0, left: 0, right: 0, child: _barraSaldo()),
+              // Botones flotantes: ayuda en la vía y WhatsApp
+              Positioned(right: 12, top: 62, child: Column(children: [
+                _botonRedondo(ayudaActiva ? Icons.close : Icons.health_and_safety,
+                    ayudaActiva ? 'Cerrar ayuda' : 'Ayuda en la vía',
+                    ayudaActiva ? Colors.grey : Colors.red, _toggleAyuda),
+                const SizedBox(height: 10),
+                _botonRedondo(Icons.chat, 'Grupo de WhatsApp de choferes',
+                    const Color(0xFF25D366), _abrirWhatsapp),
+              ])),
+              // Esperando solicitudes
+              if (solicitudes.isEmpty)
+                Positioned(left: 0, right: 0, bottom: 22, child: Center(child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20),
+                      boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8)]),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                    const SizedBox(width: 10),
+                    Text(sinConexion ? 'Sin conexión — reintentando...' : 'Esperando solicitudes...',
+                        style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+                  ]),
+                ))),
+              // Tarjeta blanca con las solicitudes (solo cuando hay)
+              if (solicitudes.isNotEmpty)
+                Positioned(left: 0, right: 0, bottom: 0, child: Container(
+                  constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.5),
+                  decoration: const BoxDecoration(color: Colors.white,
+                      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                      boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 10)]),
+                  child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                      child: Row(children: [
+                        const Icon(Icons.local_taxi, color: CM.navy),
+                        const SizedBox(width: 8),
+                        Text('${solicitudes.length} solicitud${solicitudes.length > 1 ? 'es' : ''}',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: CM.navy)),
+                      ])),
+                    Flexible(child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), children: [
+                      ...solicitudes.map((s) => Card(
+                            color: Colors.amber[50],
+                            child: Padding(padding: const EdgeInsets.all(10),
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text('#${s.id} • ${s.cliente}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                Text('📍 ${s.origenTxt}\n🏁 ${s.destinoTxt}\n${s.km.toStringAsFixed(1)} km • ~${s.min.toStringAsFixed(0)} min • ${s.precio.toStringAsFixed(0)} CUP\n${_etiquetaVehiculo(s.vehiculo)} • ${s.pago}'),
+                                const SizedBox(height: 8),
+                                Row(children: [
+                                  Expanded(child: ElevatedButton(
+                                      style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+                                      onPressed: cargando ? null : () => aceptar(s),
+                                      child: const Text('ACEPTAR'))),
+                                  const SizedBox(width: 8),
+                                  Expanded(child: OutlinedButton(
+                                      onPressed: () => rechazar(s),
+                                      child: const Text('Rechazar'))),
+                                ]),
+                              ])),
+                          )),
+                    ])),
+                  ]),
+                )),
             ]),
-          ),
-        ),
-        if (viajeActivo == null)
-          Expanded(
-            flex: 5,
-            child: FlutterMap(
-              key: const ValueKey('mapa-busqueda'),
-              mapController: mapCtrl,
-              options: const MapOptions(initialCenter: LatLng(23.1136, -82.3666), initialZoom: 12),
-              children: [
-                TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                    userAgentPackageName: 'cu.taxicuba.taxicuba_driver'),
-                MarkerLayer(markers: [
-                  Marker(point: miPos, width: 50, height: 50,
-                      child: const Icon(Icons.local_taxi, color: Colors.green, size: 40)),
-                  ...solicitudes.map((s) => Marker(point: s.origen, width: 45, height: 45,
-                      child: const Icon(Icons.person_pin_circle, color: Colors.blue, size: 38))),
-                ]),
-              ],
-            ),
-          ),
-        if (viajeActivo == null)
-          Expanded(
-            flex: 5,
-            child: !online
-                ? const Center(child: Text('Desconectado.\nActívate para ver solicitudes.',
-                    textAlign: TextAlign.center))
-                : solicitudes.isEmpty
-                    ? const Center(child: CircularProgressIndicator())
-                    : ListView(
-                        padding: const EdgeInsets.all(8),
-                        children: [
-                          ...solicitudes.map((s) => Card(
-                                color: Colors.amber[50],
-                                child: Padding(padding: const EdgeInsets.all(10),
-                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text('#${s.id} • ${s.cliente}',
-                                        style: const TextStyle(fontWeight: FontWeight.bold)),
-                                    Text('📍 ${s.origenTxt}\n🏁 ${s.destinoTxt}\n${s.km.toStringAsFixed(1)} km • ~${s.min.toStringAsFixed(0)} min • ${s.precio.toStringAsFixed(0)} CUP\n${_etiquetaVehiculo(s.vehiculo)} • ${s.pago}'),
-                                    const SizedBox(height: 8),
-                                    Row(children: [
-                                      Expanded(child: ElevatedButton(
-                                          style: ElevatedButton.styleFrom(
-                                              backgroundColor: Colors.green,
-                                              foregroundColor: Colors.white),
-                                          onPressed: cargando ? null : () => aceptar(s),
-                                          child: const Text('ACEPTAR'))),
-                                      const SizedBox(width: 8),
-                                      Expanded(child: OutlinedButton(
-                                          onPressed: () => rechazar(s),
-                                          child: const Text('Rechazar'))),
-                                    ]),
-                                  ])),
-                              )),
-                          if (historial.isNotEmpty) ...[
-                            const Divider(),
-                            Text('Hoy: ${gananciasHoy.toStringAsFixed(0)} CUP • ${historial.length} viajes',
-                                style: const TextStyle(fontWeight: FontWeight.bold)),
-                            ...historial.map((h) => ListTile(
-                                dense: true,
-                                leading: const Icon(Icons.check, color: Colors.green),
-                                title: Text('${h['id']} • ${(h['precio'] as double).toStringAsFixed(0)} CUP'),
-                                subtitle: Text((h['km'] as double).toStringAsFixed(1) + ' km'))),
-                          ]
-                        ],
-                      ),
-          ),
-      ]),
     );
   }
 }
@@ -1081,10 +1172,12 @@ class PerfilChofer extends StatefulWidget {
 class _PerfilChoferState extends State<PerfilChofer> {
   Map<String, dynamic>? datos;
   List<Map<String, dynamic>> tarifas = [];
+  bool avisosAyuda = true;
   final nombreC = TextEditingController(), carroC = TextEditingController(), chapaC = TextEditingController();
   @override
   void initState() {
     super.initState();
+    Sistema.getAvisosAyuda().then((v) { if (mounted) setState(() => avisosAyuda = v); });
     ApiChofer.tarifas().then((t) { if (mounted) setState(() => tarifas = t); }).catchError((_) {});
     ApiChofer.perfil().then((p) => setState(() {
       datos = p;
@@ -1215,6 +1308,30 @@ class _PerfilChoferState extends State<PerfilChofer> {
                   await ApiChofer.guardarPerfil(nombre: nombreC.text.trim(), carro: carroC.text.trim(), chapa: chapaC.text.trim());
                   if (context.mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Guardado'))); Navigator.pop(context); }
                 }, child: const Text('GUARDAR'))),
+              const SizedBox(height: 6),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: avisosAyuda,
+                activeColor: CM.navy,
+                title: const Text('Recibir avisos de ayuda en la vía',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+                subtitle: const Text('Si lo apagas, no te suenan las ayudas de otros choferes'),
+                onChanged: (v) { setState(() => avisosAyuda = v); Sistema.setAvisosAyuda(v); },
+              ),
+              const SizedBox(height: 6),
+              SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF25D366),
+                    side: const BorderSide(color: Color(0xFF25D366)), padding: const EdgeInsets.all(12)),
+                onPressed: () async {
+                  final url = await ApiChofer.whatsapp();
+                  if (url.isEmpty) {
+                    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('El grupo de WhatsApp aún no está configurado')));
+                    return;
+                  }
+                  await Sistema.abrirUrl(url);
+                },
+                icon: const Icon(Icons.chat), label: const Text('Unirme al grupo de WhatsApp de choferes'))),
               TextButton(
                 onPressed: () async {
                   await ServicioChofer.detener();

@@ -359,7 +359,8 @@ class _HomeState extends State<Home> {
         oLat: store.origen!.latitude, oLng: store.origen!.longitude,
         dLat: store.destino!.latitude, dLng: store.destino!.longitude,
         km: store.km, precio: store.total,
-        vehiculo: store.tipoSel, pago: store.pago);
+        vehiculo: store.tipoSel, pago: store.pago,
+        oDireccion: store.origenTxt, dDireccion: store.destinoTxt);
       final int tripId = (trip['id'] as num).toInt();
       store.tripId = tripId;
       store.mensaje = '📡 Viaje #$tripId enviado a choferes. Esperando...';

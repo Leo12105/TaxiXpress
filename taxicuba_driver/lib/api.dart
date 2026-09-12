@@ -112,6 +112,55 @@ class ApiChofer {
     return ((j['tipos'] ?? []) as List).map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
+  // Nombre de la dirección a partir de coordenadas (para mostrar direcciones)
+  static Future<String> reversa(double lat, double lng) async {
+    try {
+      final r = await http.get(Uri.parse('$base/reversa?lat=$lat&lng=$lng'));
+      if (r.statusCode != 200) return '';
+      final j = json.decode(r.body);
+      return (j['nombre'] ?? '').toString();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  // ---- Ayuda en la vía ----
+  static Future<void> pedirAyuda() async {
+    final r = await http.post(Uri.parse('$base/driver/ayuda'), headers: headers());
+    if (r.statusCode != 200) throw 'no se pudo pedir ayuda';
+  }
+
+  static Future<void> cerrarAyuda() async {
+    try { await http.post(Uri.parse('$base/driver/ayuda/cerrar'), headers: headers()); } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>?> miAyuda() async {
+    try {
+      final r = await http.get(Uri.parse('$base/driver/mi-ayuda'), headers: headers());
+      if (r.statusCode != 200) return null;
+      final j = json.decode(r.body);
+      return j is Map ? Map<String, dynamic>.from(j) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> ayudasActivas() async {
+    final r = await http.get(Uri.parse('$base/driver/ayuda/activas'), headers: headers());
+    if (r.statusCode != 200) return [];
+    return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  static Future<String> whatsapp() async {
+    try {
+      final r = await http.get(Uri.parse('$base/driver/whatsapp'), headers: headers());
+      if (r.statusCode != 200) return '';
+      return (json.decode(r.body)['url'] ?? '').toString();
+    } catch (_) {
+      return '';
+    }
+  }
+
   // ---- Billetera ----
   static Future<Map<String, dynamic>> billetera() async {
     final r = await http.get(Uri.parse('$base/driver/billetera'), headers: headers());
