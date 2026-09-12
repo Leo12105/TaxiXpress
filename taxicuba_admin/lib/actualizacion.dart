@@ -1,0 +1,137 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'api.dart';
+import 'sistema.dart';
+
+/// Versión de esta build de la app de administración.
+const appVersion = '1.3.9';
+
+const _navy = Color(0xFF0A1E3C);
+const _gold = Color(0xFFFFC107);
+
+bool _ultimaEsMayor(String ultima, String actual) {
+  List<int> partes(String s) {
+    final solo = s.replaceAll(RegExp(r'[^0-9.]'), '');
+    return solo.split('.').map((x) => int.tryParse(x) ?? 0).toList();
+  }
+  final a = partes(ultima), b = partes(actual);
+  final n = a.length > b.length ? a.length : b.length;
+  for (var i = 0; i < n; i++) {
+    final x = i < a.length ? a[i] : 0;
+    final y = i < b.length ? b[i] : 0;
+    if (x != y) return x > y;
+  }
+  return false;
+}
+
+/// Devuelve la info de actualización si hay una versión nueva, o null.
+Future<Map<String, dynamic>?> revisarVersionAdmin() async {
+  if (ApiAdmin.clave == null) return null;
+  try {
+    final v = await ApiAdmin.versionAdmin();
+    if (_ultimaEsMayor('${v['version']}', appVersion)) return v;
+  } catch (_) {}
+  return null;
+}
+
+/// Pantalla bloqueante de actualización de la app admin.
+class PantallaActualizar extends StatefulWidget {
+  final Map<String, dynamic> info;
+  final String clave;
+  final VoidCallback onRetry;
+  const PantallaActualizar({super.key, required this.info, required this.clave, required this.onRetry});
+  @override
+  State<PantallaActualizar> createState() => _PantallaActualizarState();
+}
+
+class _PantallaActualizarState extends State<PantallaActualizar> {
+  bool _descargando = false;
+  int _pct = 0;
+  StreamSubscription<int>? _sub;
+
+  @override
+  void dispose() { _sub?.cancel(); super.dispose(); }
+
+  Future<void> _actualizar() async {
+    final base = '${widget.info['url']}';
+    final url = '$base?clave=${Uri.encodeComponent(widget.clave)}';
+    setState(() { _descargando = true; _pct = 0; });
+    _sub?.cancel();
+    _sub = Sistema.progreso.listen((p) { if (mounted) setState(() => _pct = p); });
+    try {
+      await Sistema.descargarEInstalar(url);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _descargando = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo descargar: $e')));
+      }
+    } finally {
+      _sub?.cancel();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final novedades = (widget.info['novedades'] as List?)?.map((e) => e.toString()).where((s) => s.isNotEmpty).toList() ?? [];
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
+        backgroundColor: _navy,
+        body: SafeArea(child: Center(child: SingleChildScrollView(
+          padding: const EdgeInsets.all(28),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.system_update_alt, color: _gold, size: 76),
+            const SizedBox(height: 18),
+            const Text('Actualización de TaxiXpress Admin',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 10),
+            const Text('Hay una versión nueva del panel de administración.',
+                textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+            const SizedBox(height: 8),
+            Text('Versión ${widget.info['version']}', style: const TextStyle(color: _gold, fontWeight: FontWeight.bold)),
+            if (novedades.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Container(width: double.infinity, padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: Colors.white.withOpacity(0.08), borderRadius: BorderRadius.circular(16)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Novedades', style: TextStyle(color: _gold, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 10),
+                  ...novedades.map((n) => Padding(padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text('•  ', style: TextStyle(color: _gold, fontWeight: FontWeight.bold)),
+                      Expanded(child: Text(n, style: const TextStyle(color: Colors.white, height: 1.3))),
+                    ]))),
+                ])),
+            ],
+            const SizedBox(height: 26),
+            if (_descargando) ...[
+              Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                const Text('Descargando...', style: TextStyle(color: Colors.white70)),
+                Text('$_pct%', style: const TextStyle(color: _gold, fontWeight: FontWeight.bold, fontSize: 18)),
+              ]),
+              const SizedBox(height: 8),
+              ClipRRect(borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: _pct > 0 ? _pct / 100 : null, minHeight: 12,
+                  backgroundColor: Colors.white24,
+                  valueColor: const AlwaysStoppedAnimation<Color>(_gold))),
+              const SizedBox(height: 18),
+            ],
+            SizedBox(width: double.infinity, child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: _gold, foregroundColor: _navy,
+                  padding: const EdgeInsets.all(16),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+              onPressed: _descargando ? null : _actualizar,
+              icon: _descargando ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: _navy)) : const Icon(Icons.download),
+              label: Text(_descargando ? 'Descargando... $_pct%' : 'Actualizar app',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)))),
+            const SizedBox(height: 8),
+            TextButton(onPressed: _descargando ? null : widget.onRetry,
+              child: const Text('Ya actualicé, volver a comprobar', style: TextStyle(color: Colors.white70))),
+          ]),
+        ))),
+      ),
+    );
+  }
+}

@@ -1,0 +1,25 @@
+# Flutter / Android
+**/build/
+**/.dart_tool/
+**/.gradle/
+**/.idea/
+**/*.iml
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/android/local.properties
+**/android/key.properties
+
+# Node / backend
+**/node_modules/
+**/.env
+**/*.db
+**/*.db-journal
+**/*.log
+**/fotos/
+
+# Web
+**/descargas/
+
+# Sistema
+.DS_Store
+Thumbs.db

@@ -1,0 +1,179 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+
+class ApiChofer {
+  static const base = 'https://taxixpress.solution-webs.com/api';
+  // El proxy PHP no soporta WebSockets: usamos sondeo HTTP.
+  static const usarSocket = false;
+  static String? token;
+  static io.Socket? socket;
+
+  static Future<void> cargarToken() async {
+    token = (await SharedPreferences.getInstance()).getString('token_ch');
+  }
+
+  static Future<void> guardarToken(String t) async {
+    token = t;
+    (await SharedPreferences.getInstance()).setString('token_ch', t);
+  }
+
+  static Future<void> borrarSesion() async {
+    token = null;
+    socket?.disconnect();
+    (await SharedPreferences.getInstance()).remove('token_ch');
+  }
+
+  static Map<String, String> headers() =>
+      {'Content-Type': 'application/json', if (token != null) 'Authorization': 'Bearer $token'};
+
+  // Solicitud de chofer: datos personales + licencia + vehículo + contraseña
+  static Future<Map<String, dynamic>> solicitud({
+      required String nombre, required String telefono,
+      required String marca, required String modelo, required String color,
+      required String chapa, required String clave, required String categoria,
+      String? fotoPerfil, String? licFrente, String? licAtras, String? fotoCarro,
+      String? fotoMatricula}) async {
+    final req = http.MultipartRequest('POST', Uri.parse('$base/drivers/solicitud'))
+      ..fields['nombre'] = nombre
+      ..fields['telefono'] = telefono
+      ..fields['marca'] = marca
+      ..fields['modelo'] = modelo
+      ..fields['color'] = color
+      ..fields['chapa'] = chapa
+      ..fields['clave'] = clave
+      ..fields['categoria'] = categoria;
+    Future<void> add(String campo, String? path) async {
+      if (path != null) req.files.add(await http.MultipartFile.fromPath(campo, path));
+    }
+    await add('foto_perfil', fotoPerfil);
+    await add('licencia_frente', licFrente);
+    await add('licencia_atras', licAtras);
+    await add('foto_carro', fotoCarro);
+    await add('foto_matricula', fotoMatricula);
+    final resp = await req.send();
+    final j = json.decode(await resp.stream.bytesToString());
+    if (resp.statusCode != 200) throw j['error'] ?? 'error';
+    return Map<String, dynamic>.from(j);
+  }
+
+  // Entrada chofer: teléfono + contraseña
+  static Future<Map<String, dynamic>> login(String telefono, String clave) async {
+    final r = await http.post(Uri.parse('$base/drivers/login'),
+        headers: headers(), body: json.encode({'telefono': telefono, 'clave': clave}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw j['error'] ?? 'error';
+    await guardarToken(j['token']);
+    return Map<String, dynamic>.from(j);
+  }
+
+  // Estado de la solicitud: pendiente / aprobado / rechazado
+  static Future<Map<String, dynamic>> miEstado() async {
+    final r = await http.get(Uri.parse('$base/driver/estado'), headers: headers());
+    if (r.statusCode != 200) throw 'sin estado';
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  static Future<Map<String, dynamic>> version(String app) async {
+    final r = await http.get(Uri.parse('$base/version/$app'));
+    if (r.statusCode != 200) throw 'sin version';
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  static Future<List> buscando() async {    final r = await http.get(Uri.parse('$base/trips/buscando'), headers: headers());
+    if (r.statusCode != 200) throw json.decode(r.body)['error'] ?? 'error';
+    return json.decode(r.body) as List;
+  }
+
+  static Future<Map<String, dynamic>> aceptar(int id) async {
+    final r = await http.post(Uri.parse('$base/trips/$id/aceptar'), headers: headers());
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw j['error'] ?? 'no disponible';
+    return Map<String, dynamic>.from(j);
+  }
+
+  static Future<void> estado(int id, String est) async {
+    await http.post(Uri.parse('$base/trips/$id/estado'),
+        headers: headers(), body: json.encode({'estado': est}));
+  }
+
+  static Future<Map<String, dynamic>> perfil() async {
+    final r = await http.get(Uri.parse('$base/perfil'), headers: headers());
+    if (r.statusCode != 200) throw 'sin perfil';
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  // Tarifas de todos los tipos de vehículo (para mostrar la del chofer)
+  static Future<List<Map<String, dynamic>>> tarifas() async {
+    final r = await http.get(Uri.parse('$base/tarifas'));
+    if (r.statusCode != 200) throw 'error tarifas';
+    final j = Map<String, dynamic>.from(json.decode(r.body));
+    return ((j['tipos'] ?? []) as List).map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  // ---- Billetera ----
+  static Future<Map<String, dynamic>> billetera() async {
+    final r = await http.get(Uri.parse('$base/driver/billetera'), headers: headers());
+    if (r.statusCode != 200) throw 'error billetera';
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  static Future<void> recargar(double monto, String comprobantePath) async {
+    final req = http.MultipartRequest('POST', Uri.parse('$base/driver/recarga'));
+    if (token != null) req.headers['Authorization'] = 'Bearer $token';
+    req.fields['monto'] = monto.toStringAsFixed(0);
+    req.files.add(await http.MultipartFile.fromPath('comprobante', comprobantePath));
+    final resp = await req.send();
+    final j = json.decode(await resp.stream.bytesToString());
+    if (resp.statusCode != 200) throw j['error'] ?? 'error recarga';
+  }
+
+  static Future<void> guardarPerfil({String? nombre, String? carro, String? chapa}) async {
+    await http.put(Uri.parse('$base/perfil'), headers: headers(),
+        body: json.encode({'nombre': nombre, 'carro': carro, 'chapa': chapa}));
+  }
+
+  static Future<String> subirFoto(String pathLocal, String tipo) async {
+    final req = http.MultipartRequest('POST', Uri.parse('$base/subir-foto'))
+      ..headers.addAll(headers())
+      ..fields['tipo'] = tipo
+      ..files.add(await http.MultipartFile.fromPath('foto', pathLocal));
+    final resp = await req.send();
+    final j = json.decode(await resp.stream.bytesToString());
+    if (resp.statusCode != 200) throw j['error'] ?? 'error foto';
+    return base + (j['url'] as String);
+  }
+
+  static void conectar({required Function(Map) onNuevo, required Function(Map) onTomado}) {
+    if (!usarSocket) return;
+    socket?.disconnect();
+    socket = io.io(base, io.OptionBuilder()
+      .setTransports(['websocket', 'polling']).setAuth({'token': token}).build());
+    socket!.connect();
+    socket!.onConnect((_) => socket!.emit('soy_chofer'));
+    socket!.on('nuevo_viaje', (d) => onNuevo(Map<String, dynamic>.from(d)));
+    socket!.on('viaje_tomado', (d) => onTomado(Map<String, dynamic>.from(d)));
+  }
+
+  static Future<Map<String, dynamic>> estadoViaje(int id) async {
+    final r = await http.get(Uri.parse('$base/trips/$id'), headers: headers());
+    if (r.statusCode != 200) throw 'sin estado';
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  static void verViaje(int id, Function(Map) onUpdate) {
+    if (!usarSocket) return;
+    socket?.emit('ver_viaje', id);
+    socket?.off('viaje_actualizado');
+    socket?.on('viaje_actualizado', (d) => onUpdate(Map<String, dynamic>.from(d)));
+  }
+
+  // Reporta la posición del chofer (para el mapa del cliente)
+  static Future<void> enviarPos(double lat, double lng) async {
+    try {
+      await http.post(Uri.parse('$base/driver/pos'),
+          headers: headers(), body: json.encode({'lat': lat, 'lng': lng}));
+    } catch (_) {}
+  }
+}

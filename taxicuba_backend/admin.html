@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<base href="/api/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TaxiXpress Admin</title>
+<link rel="icon" type="image/png" href="/assets/favicon.png">
+<style>
+  :root{
+    --navy:#0A1E3C; --navy2:#14305C; --gold:#FFC107; --gold2:#FFD54F;
+    --cyan:#29B6F6; --white:#fff; --muted:#9fb3c8; --card:#12263f;
+    --bg:#0b1b33; --ok:#22c55e; --pend:#f59e0b; --bad:#ef4444;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+    background:var(--navy);color:var(--white);min-height:100vh}
+  a{color:var(--cyan)}
+
+  /* ---------- LOGIN ---------- */
+  #login{
+    min-height:100vh;display:flex;align-items:center;justify-content:center;
+    background:
+      radial-gradient(60% 55% at 80% 8%, rgba(41,182,246,.18), transparent 60%),
+      radial-gradient(50% 50% at 10% 90%, rgba(255,193,7,.14), transparent 60%),
+      var(--navy);
+    padding:20px;
+  }
+  .login-card{
+    width:100%;max-width:400px;background:linear-gradient(180deg,#12263f,#0a1a30);
+    border:1px solid rgba(255,255,255,.08);border-radius:24px;padding:36px 30px;
+    box-shadow:0 24px 60px rgba(0,0,0,.45);text-align:center;
+  }
+  .login-card img{width:84px;height:84px;border-radius:20px;box-shadow:0 10px 26px rgba(255,193,7,.30);margin-bottom:16px}
+  .login-card h1{font-size:1.5rem;font-weight:800;letter-spacing:-.3px}
+  .login-card p{color:var(--muted);font-size:.9rem;margin:4px 0 22px}
+  .login-card input{
+    width:100%;padding:14px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.15);
+    background:#0c1e37;color:#fff;font-size:1rem;outline:none;transition:.2s;
+  }
+  .login-card input:focus{border-color:var(--gold)}
+  .login-card button{
+    width:100%;margin-top:14px;padding:14px;border-radius:14px;border:0;cursor:pointer;
+    background:var(--gold);color:var(--navy);font-weight:800;font-size:1rem;transition:.2s;
+  }
+  .login-card button:hover{background:var(--gold2);transform:translateY(-1px)}
+  .err{color:#ff8a8a;font-size:.85rem;margin-top:12px;min-height:18px}
+
+  /* ---------- DASHBOARD ---------- */
+  #panel{display:none;min-height:100vh;background:var(--bg)}
+  .top{
+    position:sticky;top:0;z-index:20;background:rgba(10,30,60,.92);backdrop-filter:blur(10px);
+    border-bottom:1px solid rgba(255,255,255,.08);
+  }
+  .top-in{max-width:1100px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px}
+  .top img{width:40px;height:40px;border-radius:11px}
+  .top .t b{display:block;font-size:1.05rem}
+  .top .t span{font-size:.72rem;color:var(--gold);letter-spacing:.5px}
+  .top .sp{margin-left:auto}
+  .btn{border:0;cursor:pointer;font-weight:700;border-radius:12px;padding:9px 16px;transition:.2s;font-size:.9rem}
+  .btn-ghost{background:rgba(255,255,255,.08);color:#fff}
+  .btn-ghost:hover{background:rgba(255,255,255,.16)}
+  .btn-gold{background:var(--gold);color:var(--navy)}
+  .btn-gold:hover{background:var(--gold2)}
+  .btn-red{background:var(--bad);color:#fff}
+  .btn-green{background:var(--ok);color:#fff}
+
+  main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:22px}
+  .stat{background:linear-gradient(180deg,#12263f,#0d2140);border:1px solid rgba(255,255,255,.07);
+    border-radius:18px;padding:18px}
+  .stat .n{font-size:1.9rem;font-weight:800;color:var(--gold)}
+  .stat .l{color:var(--muted);font-size:.82rem;margin-top:2px}
+  .stat .i{float:right;font-size:1.3rem;opacity:.6}
+
+  .tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+  .tab{padding:10px 18px;border-radius:12px;background:rgba(255,255,255,.05);cursor:pointer;
+    font-weight:700;font-size:.9rem;border:1px solid transparent;transition:.2s}
+  .tab:hover{background:rgba(255,255,255,.1)}
+  .tab.on{background:var(--gold);color:var(--navy)}
+  .sec{display:none}
+  .sec.on{display:block}
+
+  .card{background:var(--card);border:1px solid rgba(255,255,255,.07);border-radius:18px;padding:18px;margin-bottom:16px}
+  .card h3{font-size:1rem;margin-bottom:12px}
+  .hint{color:var(--muted);font-size:.82rem}
+
+  input.f{padding:11px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);
+    background:#0c1e37;color:#fff;font-size:.95rem;outline:none;width:130px}
+  input.f:focus{border-color:var(--gold)}
+  label.f{display:block;color:var(--muted);font-size:.78rem;margin-bottom:6px}
+
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:10px 8px;border-bottom:1px solid rgba(255,255,255,.08);text-align:left;font-size:.88rem;vertical-align:middle}
+  th{color:var(--muted);font-size:.75rem;text-transform:uppercase;letter-spacing:.5px}
+  tr:last-child td{border-bottom:0}
+  .pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.75rem;font-weight:700}
+  .pill.ok{background:rgba(34,197,94,.16);color:var(--ok)}
+  .pill.pend{background:rgba(245,158,11,.16);color:var(--pend)}
+  .pill.done{background:rgba(41,182,246,.16);color:var(--cyan)}
+  .pill.no{background:rgba(255,255,255,.1);color:var(--muted)}
+  .thumb{width:42px;height:42px;border-radius:10px;object-fit:cover;border:1px solid rgba(255,255,255,.15)}
+  .who{display:flex;align-items:center;gap:10px}
+  .who small{color:var(--muted);display:block}
+  .acts{display:flex;gap:6px;flex-wrap:wrap}
+  .acts .btn{padding:7px 12px;font-size:.82rem}
+  .empty{color:var(--muted);text-align:center;padding:26px}
+  .toggle{display:flex;gap:6px;margin-bottom:10px}
+  .toggle button{border:0;cursor:pointer;padding:7px 14px;border-radius:10px;font-size:.82rem;font-weight:700;
+    background:rgba(255,255,255,.08);color:#fff}
+  .toggle button.on{background:var(--gold);color:var(--navy)}
+  @media(max-width:760px){
+    .stats{grid-template-columns:repeat(2,1fr)}
+    table{font-size:.8rem}
+    .col-hide{display:none}
+  }
+</style>
+</head>
+<body>
+
+<!-- ================= LOGIN ================= -->
+<div id="login">
+  <div class="login-card">
+    <img src="/assets/logo-192.png" alt="TaxiXpress">
+    <h1>TaxiXpress Admin</h1>
+    <p>Panel de administración</p>
+    <input id="clave" type="password" placeholder="Contraseña" autocomplete="current-password">
+    <button onclick="entrar()">Entrar</button>
+    <div class="err" id="err"></div>
+  </div>
+</div>
+
+<!-- ================= DASHBOARD ================= -->
+<div id="panel">
+  <div class="top">
+    <div class="top-in">
+      <img src="/assets/logo-192.png" alt="TaxiXpress">
+      <div class="t"><b>TaxiXpress Admin</b><span>PANEL DE CONTROL</span></div>
+      <div class="sp"></div>
+      <button class="btn btn-ghost" onclick="cargar()">↻ Actualizar</button>
+      <button class="btn btn-ghost" onclick="descargarAdmin()">📱 App admin</button>
+      <button class="btn btn-ghost" onclick="salir()">Salir</button>
+    </div>
+  </div>
+
+  <main>
+    <div class="stats">
+      <div class="stat"><span class="i">🧑‍✈️</span><div class="n" id="sAprob">—</div><div class="l">Choferes activos</div></div>
+      <div class="stat"><span class="i">⏳</span><div class="n" id="sPend">—</div><div class="l">Pendientes</div></div>
+      <div class="stat"><span class="i">🚕</span><div class="n" id="sViajes">—</div><div class="l">Viajes totales</div></div>
+      <div class="stat"><span class="i">💵</span><div class="n" id="sCup">—</div><div class="l">CUP en viajes</div></div>
+    </div>
+
+    <div class="tabs">
+      <div class="tab on" data-sec="secChoferes" onclick="tab(this)">👤 Choferes</div>
+      <div class="tab" data-sec="secTarifas" onclick="tab(this)">💰 Tarifas</div>
+      <div class="tab" data-sec="secViajes" onclick="tab(this)">🧾 Viajes</div>
+      <div class="tab" data-sec="secComisiones" onclick="tab(this)">🪙 Comisiones</div>
+      <div class="tab" data-sec="secApp" onclick="tab(this)">📱 App</div>
+    </div>
+
+    <!-- CHOFERES -->
+    <div class="sec on" id="secChoferes">
+      <div class="toggle">
+        <button id="tPend" class="on" onclick="filtro('pend')">Pendientes</button>
+        <button id="tTodos" onclick="filtro('todos')">Todos</button>
+      </div>
+      <div class="card"><div id="drivers" class="empty">Cargando...</div></div>
+    </div>
+
+    <!-- TARIFAS -->
+    <div class="sec" id="secTarifas">
+      <div class="card">
+        <h3>Tarifas por tipo de vehículo</h3>
+        <p class="hint" style="margin-bottom:14px">Precio = base + (km × precio por km). Cada tipo tiene su tarifa. Las apps lo toman automáticamente.</p>
+        <table id="tablaTarifas">
+          <thead><tr><th>Tipo</th><th>Base (CUP)</th><th>Precio/km (CUP)</th><th>Activo</th></tr></thead>
+          <tbody id="filasTarifas"></tbody>
+        </table>
+        <button class="btn btn-gold" style="margin-top:16px" onclick="guardarTarifas()">Guardar tarifas</button>
+        <p class="hint" id="tarifaActual" style="margin-top:14px"></p>
+      </div>
+    </div>
+
+    <!-- VIAJES -->
+    <div class="sec" id="secViajes">
+      <div class="card"><div id="trips" class="empty">Cargando...</div></div>
+    </div>
+
+    <!-- APP / VERSIÓN -->
+    <!-- COMISIONES / BILLETERA -->
+    <div class="sec" id="secComisiones">
+      <div class="card">
+        <h3>Configuración de la comisión</h3>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:12px">
+          <div><label class="f">Comisión (%)</label><input class="f" id="cPorc" type="number" style="width:100%"></div>
+          <div><label class="f">Saldo mínimo para trabajar (CUP)</label><input class="f" id="cMin" type="number" style="width:100%"></div>
+          <div><label class="f">Recarga mínima (CUP)</label><input class="f" id="cRec" type="number" style="width:100%"></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:12px">
+          <div><label class="f">Número de tarjeta (para transferir)</label><input class="f" id="cTarjeta" style="width:100%" placeholder="Ej: 9224 1234 5678 9012"></div>
+          <div><label class="f">Número de teléfono (a transferir)</label><input class="f" id="cTel" style="width:100%" placeholder="Ej: +53 5xxxxxxx"></div>
+        </div>
+        <label class="f">Nota adicional (opcional)</label>
+        <textarea class="f" id="cDatos" rows="2" style="width:100%;resize:vertical"></textarea>
+        <button class="btn btn-gold" style="margin-top:12px" onclick="guardarComision()">Guardar</button>
+        <p class="hint" id="cEstado" style="margin-top:8px"></p>
+      </div>
+
+      <div class="card">
+        <h3>Recargas por aprobar</h3>
+        <div id="recargas" class="empty">Cargando...</div>
+      </div>
+
+      <div class="card">
+        <h3>Saldos de choferes</h3>
+        <div id="saldos" class="empty">Cargando...</div>
+      </div>
+    </div>
+
+    <div class="sec" id="secApp">
+      <div class="card">
+        <h3>Actualización de la app</h3>
+        <p class="hint" style="margin-bottom:14px">Cuando subas una nueva APK al sitio, aumenta la versión aquí. Todos los usuarios verán el aviso para actualizar (bloqueante).</p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+          <div>
+            <h4 style="margin-bottom:8px">🚕 App cliente</h4>
+            <label class="f">Versión publicada</label>
+            <input class="f" id="vCli" placeholder="1.1.0" style="width:100%">
+            <label class="f" style="margin-top:10px">URL del APK</label>
+            <input class="f" id="uCli" style="width:100%">
+            <label class="f" style="margin-top:10px">Novedades (una por línea)</label>
+            <textarea class="f" id="nCli" rows="4" style="width:100%;resize:vertical"></textarea>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--muted);font-size:.85rem">
+              <input type="checkbox" id="oCli"> Obligatoria
+            </label>
+          </div>
+          <div>
+            <h4 style="margin-bottom:8px">🧑‍✈️ App chofer</h4>
+            <label class="f">Versión publicada</label>
+            <input class="f" id="vCho" placeholder="1.1.0" style="width:100%">
+            <label class="f" style="margin-top:10px">URL del APK</label>
+            <input class="f" id="uCho" style="width:100%">
+            <label class="f" style="margin-top:10px">Novedades (una por línea)</label>
+            <textarea class="f" id="nCho" rows="4" style="width:100%;resize:vertical"></textarea>
+            <label style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--muted);font-size:.85rem">
+              <input type="checkbox" id="oCho"> Obligatoria
+            </label>
+          </div>
+        </div>
+        <button class="btn btn-gold" style="margin-top:16px" onclick="guardarVersion()">Guardar versión</button>
+        <p class="hint" id="estadoVer" style="margin-top:10px"></p>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Modal de detalles del chofer -->
+<div id="modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:100;overflow:auto;padding:20px">
+  <div style="max-width:660px;margin:24px auto;background:var(--card);border:1px solid var(--stroke);border-radius:18px;padding:20px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+      <h3 id="mTitulo" style="margin:0">Detalles del chofer</h3>
+      <button class="btn btn-ghost" onclick="cerrarModal()">Cerrar</button>
+    </div>
+    <div id="mContenido" style="margin-top:14px"></div>
+  </div>
+</div>
+
+<script>
+  const $ = id => document.getElementById(id);
+  let KEY = sessionStorage.getItem('cm_admin') || '';
+  let verTodos = false;
+  let timer = null;
+
+  function headers(){ return {'Content-Type':'application/json','x-admin':KEY}; }
+
+  async function validar(){ 
+    try{
+      const r = await fetch('admin/drivers',{headers:headers()});
+      return r.status === 200;
+    }catch(e){ return false; }
+  }
+
+  async function entrar(){
+    const v = $('clave').value.trim();
+    if(!v){ $('err').textContent='Escribe la contraseña'; return; }
+    KEY = v;
+    $('err').textContent = 'Comprobando...';
+    if(await validar()){
+      sessionStorage.setItem('cm_admin', KEY);
+      abrirPanel();
+    } else {
+      KEY='';
+      $('err').textContent = 'Contraseña incorrecta';
+    }
+  }
+
+  function abrirPanel(){
+    $('login').style.display='none';
+    $('panel').style.display='block';
+    cargar();
+    clearInterval(timer);
+    timer = setInterval(cargar, 10000);
+  }
+
+  function salir(){
+    sessionStorage.removeItem('cm_admin');
+    KEY='';
+    clearInterval(timer);
+    $('panel').style.display='none';
+    $('login').style.display='flex';
+    $('clave').value='';
+    $('err').textContent='';
+  }
+
+  function tab(el){
+    document.querySelectorAll('.tab').forEach(t=>t.classList.remove('on'));
+    document.querySelectorAll('.sec').forEach(s=>s.classList.remove('on'));
+    el.classList.add('on');
+    $(el.dataset.sec).classList.add('on');
+  }
+
+  function filtro(f){
+    verTodos = (f==='todos');
+    $('tPend').classList.toggle('on', !verTodos);
+    $('tTodos').classList.toggle('on', verTodos);
+    pintarChoferes();
+  }
+
+  let cacheDrivers = [];
+
+  // Las fotos se guardan como "/fotos/xxx.jpg" y se sirven a través del proxy en "/api/fotos/..."
+  function fotoUrl(u){ if(!u) return ''; return u.startsWith('http') ? u : ('/api' + u); }
+
+  function estTrip(e){
+    const m={buscando:['pend','Buscando'],ofrecido:['pend','Ofrecido'],confirmado:['done','En curso'],terminado:['ok','Terminado']};
+    const x=m[e]||['no',e||'—'];
+    return `<span class="pill ${x[0]}">${x[1]}</span>`;
+  }
+
+  function pintarChoferes(){
+    const cont = $('drivers');
+    let lista = cacheDrivers;
+    if(!verTodos) lista = lista.filter(x=>!x.aprobado);
+    if(!lista.length){ cont.innerHTML = '<div class="empty">'+(verTodos?'No hay choferes registrados.':'No hay solicitudes pendientes. 🎉')+'</div>'; return; }
+    cont.innerHTML = '<table><tr><th>Chofer</th><th class="col-hide">Teléfono</th><th class="col-hide">Vehículo</th><th>Fotos (perfil · vehículo · matrícula · licencia frente · atrás)</th><th>Estado</th><th>Acciones</th></tr>' +
+      lista.map(x=>{
+        const est = x.aprobado ? '<span class="pill ok">Aprobado</span>' : '<span class="pill pend">Pendiente</span>';
+        const thumb = (u, t) => u ? `<a href="${fotoUrl(u)}" target="_blank" title="${t}"><img class="thumb" src="${fotoUrl(u)}"></a>` : '';
+        const fp = thumb(x.foto,'Perfil');
+        const fc = thumb(x.foto_carro,'Vehículo');
+        const fm = thumb(x.foto_matricula,'Matrícula');
+        const lf = thumb(x.licencia_frente,'Licencia frente');
+        const la = thumb(x.licencia_atras,'Licencia atrás');
+        const sinMatr = (!x.foto_matricula && !x.aprobado) ? ' <b style="color:#e53935">⚠️ falta matrícula</b>' : '';
+        const rating = x.rating_n ? '★ '+(x.rating_sum/x.rating_n).toFixed(1)+' ('+x.rating_n+')' : '';
+        const veh = [x.marca, x.modelo, x.color].filter(Boolean).join(' ') + (x.chapa ? ' · '+x.chapa : '');
+        const acc = `<button class="btn btn-ghost" onclick="verDetalle('${x.id}')">Ver</button> ` + (x.aprobado
+          ? `<button class="btn btn-red" onclick="eliminar('${x.id}')">Eliminar</button>`
+          : `<button class="btn btn-green" onclick="aprobar('${x.id}')">Aprobar</button> <button class="btn btn-red" onclick="rechazar('${x.id}')">Rechazar</button>`);
+        return `<tr>
+          <td><div class="who"><div><b>${x.nombre||''}</b><small>${rating}</small></div></div></td>
+          <td class="col-hide">${x.telefono||''}</td>
+          <td class="col-hide">${veh || (x.carro||'')}${sinMatr} </td>
+          <td>${fp} ${fc} ${fm} ${lf} ${la}</td>
+          <td>${est}</td>
+          <td><div class="acts">${acc}</div></td>
+        </tr>`;
+      }).join('')+'</table>';
+  }
+
+  async function cargar(){
+    // Tarifas
+    try{
+      const t = await fetch('tarifas').then(r=>r.json());
+      pintarTarifas(t.tipos||[]);
+      $('tarifaActual').innerHTML = 'Tipos configurados: <b>' + (t.tipos||[]).length + '</b>';
+    }catch(e){}
+
+    // Choferes
+    try{
+      const d = await fetch('admin/drivers',{headers:headers()}).then(r=>r.json());
+      if(d && d.error){ /* clave mala */ } else { cacheDrivers = d||[]; pintarChoferes();
+        $('sAprob').textContent = cacheDrivers.filter(x=>x.aprobado).length;
+        $('sPend').textContent = cacheDrivers.filter(x=>!x.aprobado).length;
+      }
+    }catch(e){}
+
+    // Viajes
+    try{
+      const v = await fetch('admin/trips',{headers:headers()}).then(r=>r.json());
+      const lista = Array.isArray(v)?v:[];
+      $('sViajes').textContent = lista.length;
+      $('sCup').textContent = lista.reduce((a,x)=>a+(Number(x.precio)||0),0).toFixed(0);
+      $('trips').innerHTML = lista.length ? '<table><tr><th>#</th><th>Cliente</th><th class="col-hide">Distancia</th><th>Precio</th><th>Estado</th><th class="col-hide">Chofer</th></tr>' +
+        lista.map(x=>`<tr><td>${x.id}</td><td>${x.clienteNombre||x.clientId||''}</td><td class="col-hide">${x.km!=null?(+x.km).toFixed(1)+' km':'—'}</td><td><b>${x.precio!=null?(+x.precio).toFixed(0):'—'} CUP</b></td><td>${estTrip(x.status)}</td><td class="col-hide">${x.driverNombre||'—'}</td></tr>`).join('')+'</table>'
+        : '<div class="empty">Aún no hay viajes.</div>';
+    }catch(e){}
+    // Versión de las apps
+    try{ await cargarVersion(); }catch(e){}
+    // Comisión / billetera
+    try{ await cargarComision(); }catch(e){}
+  }
+
+  // ---- Comisión y billetera ----
+  async function cargarComision(){
+    const c = await fetch('admin/comision',{headers:headers()}).then(r=>r.json());
+    $('cPorc').value = c.comision_porc; $('cMin').value = c.saldo_minimo; $('cRec').value = c.recarga_minima;
+    $('cTarjeta').value = c.pago_tarjeta||''; $('cTel').value = c.pago_telefono||'';
+    $('cDatos').value = c.datos_pago||'';
+    $('cEstado').textContent = `Comisión ${c.comision_porc}% · saldo mínimo ${c.saldo_minimo} · recarga mínima ${c.recarga_minima}`;
+    await cargarRecargas();
+    await cargarSaldos();
+  }
+  async function guardarComision(){
+    await fetch('admin/comision',{method:'POST',headers:headers(),body:JSON.stringify({
+      comision_porc:Number($('cPorc').value), saldo_minimo:Number($('cMin').value),
+      recarga_minima:Number($('cRec').value),
+      pago_tarjeta:$('cTarjeta').value, pago_telefono:$('cTel').value, datos_pago:$('cDatos').value})});
+    alert('Configuración guardada'); cargarComision();
+  }
+  async function cargarRecargas(){
+    const r = await fetch('admin/recargas',{headers:headers()}).then(r=>r.json());
+    const pend = r.filter(x=>x.estado==='pendiente');
+    const otros = r.filter(x=>x.estado!=='pendiente');
+    const fila = x => {
+      const comp = x.comprobante ? `<a href="${fotoUrl(x.comprobante)}" target="_blank"><img class="thumb" src="${fotoUrl(x.comprobante)}"></a>` : '—';
+      const color = x.estado==='aprobada'?'ok':x.estado==='rechazada'?'no':'pend';
+      const acts = x.estado==='pendiente'
+        ? `<button class="btn btn-green" onclick="aprobarRecarga(${x.id})">Aprobar</button> <button class="btn btn-red" onclick="rechazarRecarga(${x.id})">Rechazar</button>`
+        : `<span class="pill ${color}">${x.estado}</span>`;
+      return `<tr><td>${x.driverNombre||x.driverId}<br><small>${x.driverTelefono||''}</small></td><td><b>${(x.monto||0).toFixed(0)} CUP</b></td><td>${comp}</td><td>${acts}</td></tr>`;
+    };
+    $('recargas').innerHTML = (pend.length? '<table><tr><th>Chofer</th><th>Monto</th><th>Comprobante</th><th>Acciones</th></tr>'+pend.map(fila).join('')+'</table>' : '<div class="empty">No hay recargas pendientes.</div>')
+      + (otros.length? '<div class="hint" style="margin-top:12px">Últimas resueltas</div><table>'+ (otros.slice(0,10).map(fila).join('')) +'</table>' : '');
+  }
+  async function aprobarRecarga(id){ await fetch('admin/recarga/aprobar',{method:'POST',headers:headers(),body:JSON.stringify({id})}); cargarRecargas(); cargarSaldos(); }
+  async function rechazarRecarga(id){ if(!confirm('¿Rechazar esta recarga?'))return; await fetch('admin/recarga/rechazar',{method:'POST',headers:headers(),body:JSON.stringify({id})}); cargarRecargas(); }
+  async function cargarSaldos(){
+    const s = await fetch('admin/saldos',{headers:headers()}).then(r=>r.json());
+    $('saldos').innerHTML = s.length ? '<table><tr><th>Chofer</th><th>Tipo</th><th>Saldo</th><th>Estado</th></tr>' +
+      s.map(x=>`<tr><td>${x.nombre||''}<br><small>${x.telefono||''}</small></td><td>${x.categoria||'—'}</td><td><b>${(x.saldo||0).toFixed(0)} CUP</b></td><td>${x.aprobado?'✅':'⏳'}</td></tr>`).join('')+'</table>' : '<div class="empty">Sin choferes.</div>';
+  }
+
+  async function cargarVersion(){
+    const r = await fetch('admin/version',{headers:headers()});
+    if(!r.ok) return;
+    const d = await r.json();
+    const c = d.cliente||{}, h = d.chofer||{};
+    $('vCli').value = c.version||''; $('uCli').value = c.url||'';
+    $('nCli').value = (c.novedades||[]).join('\n'); $('oCli').checked = c.obligatoria!==false;
+    $('vCho').value = h.version||''; $('uCho').value = h.url||'';
+    $('nCho').value = (h.novedades||[]).join('\n'); $('oCho').checked = h.obligatoria!==false;
+    $('estadoVer').textContent = `Cliente: v${c.version||'?'} · Chofer: v${h.version||'?'}`;
+  }
+
+  async function guardarVersion(){
+    const body = {
+      cliente:{ version:$('vCli').value.trim(), url:$('uCli').value.trim(),
+        obligatoria:$('oCli').checked, novedades:$('nCli').value },
+      chofer:{ version:$('vCho').value.trim(), url:$('uCho').value.trim(),
+        obligatoria:$('oCho').checked, novedades:$('nCho').value },
+    };
+    const r = await fetch('admin/version',{method:'POST',headers:headers(),body:JSON.stringify(body)});
+    if(r.ok){ alert('Versión guardada. Los usuarios verán el aviso al abrir la app.'); cargarVersion(); }
+    else alert('Error guardando');
+  }
+
+  function verDetalle(id){
+    const x = cacheDrivers.find(d => d.id === id);
+    if(!x) return;
+    const fila = (k,v) => (v!=null && v!=='') ? `<tr><td style="color:var(--muted);padding:6px 10px 6px 0">${k}</td><td style="padding:6px 0"><b>${v}</b></td></tr>` : '';
+    const img = (t,u) => u ? `<div style="text-align:center"><a href="${fotoUrl(u)}" target="_blank"><img src="${fotoUrl(u)}" style="width:100%;height:160px;object-fit:cover;border-radius:12px;border:1px solid var(--stroke)"></a><div style="font-size:12px;color:var(--muted);margin-top:5px">${t}</div></div>` : `<div style="text-align:center;color:var(--muted);font-size:12px;border:1px dashed var(--stroke);border-radius:12px;padding:40px 4px">${t}<br>sin foto</div>`;
+    const rating = x.rating_n ? ('★ ' + (x.rating_sum/x.rating_n).toFixed(1) + ' (' + x.rating_n + ')') : '—';
+    $('mTitulo').textContent = x.nombre || 'Chofer';
+    $('mContenido').innerHTML = `
+      <table style="width:100%;border-collapse:collapse">
+        ${fila('Teléfono', x.telefono)}
+        ${fila('Tipo de vehículo', x.categoria)}
+        ${fila('Marca', x.marca)}
+        ${fila('Modelo', x.modelo)}
+        ${fila('Color', x.color)}
+        ${fila('Matrícula', x.chapa)}
+        ${fila('Calificación', rating)}
+        ${fila('Estado', x.aprobado ? 'Aprobado' : 'Pendiente de aprobación')}
+      </table>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px">
+        ${img('Foto de perfil', x.foto)}
+        ${img('Foto del vehículo', x.foto_carro)}
+        ${img('Foto de la matrícula', x.foto_matricula)}
+        ${img('Licencia — Frente', x.licencia_frente)}
+        ${img('Licencia — Atrás', x.licencia_atras)}
+      </div>
+      <div style="display:flex;gap:10px;margin-top:18px">
+        ${x.aprobado ? '' : `<button class="btn btn-green" onclick="aprobar('${x.id}');cerrarModal()">Aprobar</button>`}
+        ${x.aprobado
+          ? `<button class="btn btn-red" onclick="eliminar('${x.id}');cerrarModal()">Eliminar</button>`
+          : `<button class="btn btn-red" onclick="rechazar('${x.id}');cerrarModal()">Rechazar</button>`}
+      </div>`;
+    $('modal').style.display = 'block';
+  }
+  function cerrarModal(){ $('modal').style.display = 'none'; }
+  $('modal').addEventListener('click', function(e){ if(e.target === this) cerrarModal(); });
+
+  function descargarAdmin(){
+    const k = KEY || sessionStorage.getItem('cm_admin') || '';
+    window.open('admin/apk?clave=' + encodeURIComponent(k), '_blank');
+  }
+
+  async function aprobar(id){    await fetch('admin/aprobar',{method:'POST',headers:headers(),body:JSON.stringify({driverId:id})});
+    cargar();
+  }
+  async function rechazar(id){
+    const motivo = prompt('Motivo del rechazo (se le enviará al chofer):', '');
+    if(motivo === null) return;
+    await fetch('admin/rechazar',{method:'POST',headers:headers(),body:JSON.stringify({driverId:id, motivo:motivo.trim()})});
+    cargar();
+  }
+  async function eliminar(id){
+    if(!confirm('¿Eliminar definitivamente a este chofer? Se borra su perfil de la base de datos.')) return;
+    await fetch('admin/eliminar',{method:'POST',headers:headers(),body:JSON.stringify({driverId:id})});
+    cargar();
+  }
+  function pintarTarifas(tipos){
+    const cont = $('filasTarifas');
+    if(!tipos.length){ cont.innerHTML = '<tr><td colspan="4" class="empty">Sin tipos configurados</td></tr>'; return; }
+    cont.innerHTML = tipos.map((t,i)=>`<tr>
+      <td><b>${t.nombre||t.id}</b><br><small style="color:var(--muted)">${t.id}</small></td>
+      <td><input class="f" style="width:110px" type="number" value="${t.base??0}" data-base="${i}"></td>
+      <td><input class="f" style="width:110px" type="number" value="${t.km??0}" data-km="${i}"></td>
+      <td style="text-align:center"><input type="checkbox" data-act="${i}" ${t.activo!==false?'checked':''}></td>
+    </tr>`).join('');
+  }
+  async function guardarTarifas(){
+    const filas = document.querySelectorAll('[data-base]');
+    const previos = await fetch('tarifas').then(r=>r.json()).then(x=>x.tipos||[]).catch(()=>[]);
+    const tipos = Array.from(filas).map((el,i)=>({
+      id: previos[i]?.id || ('tipo'+i),
+      nombre: previos[i]?.nombre || ('Tipo '+i),
+      base: Number(document.querySelector(`[data-base="${i}"]`).value)||0,
+      km: Number(document.querySelector(`[data-km="${i}"]`).value)||0,
+      activo: document.querySelector(`[data-act="${i}"]`).checked,
+    }));
+    await fetch('admin/tarifas',{method:'POST',headers:headers(),body:JSON.stringify({tipos})});
+    alert('Tarifas guardadas'); cargar();
+  }
+
+  // Enter en el login
+  $('clave').addEventListener('keydown', e=>{ if(e.key==='Enter') entrar(); });
+
+  // Auto-login si ya había sesión
+  (async ()=>{ if(KEY && await validar()){ abrirPanel(); } })();
+</script>
+</body>
+</html>

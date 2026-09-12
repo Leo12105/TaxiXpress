@@ -1,0 +1,149 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:socket_io_client/socket_io_client.dart' as io;
+
+class Api {
+  static const base = 'https://taxixpress.solution-webs.com/api';
+  // El proxy PHP no soporta WebSockets: usamos sondeo HTTP.
+  static const usarSocket = false;
+  static String? token;
+  static io.Socket? socket;
+
+  static Future<void> cargarToken() async {
+    token = (await SharedPreferences.getInstance()).getString('token');
+  }
+
+  static Future<void> guardarToken(String t) async {
+    token = t;
+    (await SharedPreferences.getInstance()).setString('token', t);
+  }
+
+  static Future<void> borrarSesion() async {
+    token = null;
+    socket?.disconnect();
+    (await SharedPreferences.getInstance()).remove('token');
+  }
+
+  static Map<String, String> headers() =>
+      {'Content-Type': 'application/json', if (token != null) 'Authorization': 'Bearer $token'};
+
+  // Entrada cliente SIN código: solo nombre + teléfono
+  static Future<void> entrar({required String nombre, required String telefono}) async {
+    final r = await http.post(Uri.parse('$base/auth/cliente'),
+        headers: headers(),
+        body: json.encode({'nombre': nombre, 'telefono': telefono}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw j['error'] ?? 'error';
+    await guardarToken(j['token']);
+  }
+
+  static Future<Map<String, dynamic>> tarifas() async {
+    final r = await http.get(Uri.parse('$base/tarifas'));
+    return json.decode(r.body);
+  }
+
+  static Future<Map<String, dynamic>> version(String app) async {
+    final r = await http.get(Uri.parse('$base/version/$app'));
+    if (r.statusCode != 200) throw 'sin version';
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  // Choferes disponibles cerca (para el mapa)
+  static Future<List> driversCerca() async {
+    final r = await http.get(Uri.parse('$base/drivers-cerca'), headers: headers());
+    if (r.statusCode != 200) return [];
+    return json.decode(r.body) as List;
+  }
+
+  static Future<Map<String, dynamic>> crearViaje(
+      {required double oLat, required double oLng, required double dLat,
+      required double dLng, required double km, required double precio,
+      String vehiculo = 'auto', String pago = 'efectivo'}) async {
+    final r = await http.post(Uri.parse('$base/trips'),
+        headers: headers(),
+        body: json.encode({'oLat': oLat, 'oLng': oLng, 'dLat': dLat, 'dLng': dLng,
+          'km': km, 'precio': precio, 'vehiculo': vehiculo, 'pago': pago}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw j['error'] ?? 'error viaje';
+    return j;
+  }
+
+  static void conectarSocket({required Function(Map) onActualizado, Function(Map)? onPos}) {
+    // Sin WebSockets en este despliegue; el sondeo HTTP cubre las actualizaciones.
+    if (!usarSocket) return;
+    socket?.disconnect();
+    socket = io.io(base, io.OptionBuilder()
+      .setTransports(['websocket', 'polling']).setAuth({'token': token}).build());
+    socket!.connect();
+    socket!.onConnect((_) {});
+    socket!.on('viaje_actualizado', (d) => onActualizado(Map<String, dynamic>.from(d)));
+    if (onPos != null) socket!.on('pos_chofer', (d) => onPos(Map<String, dynamic>.from(d)));
+  }
+
+  // Chequeo directo por si el socket falla en la red
+  static Future<Map<String, dynamic>> estadoViaje(int id) async {
+    final r = await http.get(Uri.parse('$base/trips/$id'), headers: headers());
+    if (r.statusCode != 200) throw 'sin estado';
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  static Future<void> confirmarOferta(int tripId) async {
+    final r = await http.post(Uri.parse('$base/trips/$tripId/confirmar'), headers: headers());
+    if (r.statusCode != 200) throw json.decode(r.body)['error'] ?? 'error';
+  }
+
+  static Future<void> rechazarOferta(int tripId) async {
+    final r = await http.post(Uri.parse('$base/trips/$tripId/rechazar-oferta'), headers: headers());
+    if (r.statusCode != 200) throw json.decode(r.body)['error'] ?? 'error';
+  }
+
+  /// Cancela el viaje (el chofer deja de verlo).
+  static Future<void> cancelarViaje(int tripId) async {
+    await http.post(Uri.parse('$base/trips/$tripId/estado'),
+        headers: headers(), body: json.encode({'estado': 'cancelado'}));
+  }
+
+  static void verViaje(int id) => socket?.emit('ver_viaje', id);
+
+  static Future<List> misViajes() async {
+    final r = await http.get(Uri.parse('$base/mis-viajes'), headers: headers());
+    if (r.statusCode != 200) throw 'error historial';
+    return json.decode(r.body) as List;
+  }
+
+  static Future<Map<String, dynamic>> perfil() async {
+    final r = await http.get(Uri.parse('$base/perfil'), headers: headers());
+    if (r.statusCode != 200) throw 'sin perfil';
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  static Future<void> guardarPerfil(String nombre) async {
+    await http.put(Uri.parse('$base/perfil'),
+        headers: headers(), body: json.encode({'nombre': nombre}));
+  }
+
+  static Future<String> subirFoto(String pathLocal, String tipo) async {
+    final req = http.MultipartRequest('POST', Uri.parse('$base/subir-foto'))
+      ..headers.addAll(headers())
+      ..fields['tipo'] = tipo
+      ..files.add(await http.MultipartFile.fromPath('foto', pathLocal));
+    final resp = await req.send();
+    final j = json.decode(await resp.stream.bytesToString());
+    if (resp.statusCode != 200) throw j['error'] ?? 'error foto';
+    final url = j['url'] as String;
+    return base + url;
+  }
+
+  static Future<Map<String, dynamic>> infoChofer(String id) async {
+    final r = await http.get(Uri.parse('$base/drivers/$id'), headers: headers());
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  static Future<void> valorar(int tripId, int estrellas, String comentario) async {
+    final r = await http.post(Uri.parse('$base/trips/$tripId/valorar'),
+        headers: headers(),
+        body: json.encode({'estrellas': estrellas, 'comentario': comentario}));
+    if (r.statusCode != 200) throw json.decode(r.body)['error'] ?? 'error';
+  }
+}

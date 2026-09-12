@@ -1,0 +1,864 @@
+require('dotenv').config();
+const express = require('express');
+const http = require('http');
+const cors = require('cors');
+const jwt = require('jsonwebtoken');
+const { OAuth2Client } = require('google-auth-library');
+const Database = require('better-sqlite3');
+const { Server } = require('socket.io');
+const multer = require('multer');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const JWT_SECRET = process.env.JWT_SECRET || 'taxicuba-secreto-cambiar';
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const client = new OAuth2Client(GOOGLE_CLIENT_ID);
+
+const db = new Database('taxicuba.db');
+db.exec(`
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, nombre TEXT, email TEXT, foto TEXT, telefono TEXT, rol TEXT DEFAULT 'cliente', creado INTEGER);
+CREATE TABLE IF NOT EXISTS drivers(id TEXT PRIMARY KEY, nombre TEXT, email TEXT, foto TEXT, foto_carro TEXT, carro TEXT, chapa TEXT, telefono TEXT, aprobado INTEGER DEFAULT 0, online INTEGER DEFAULT 0, lat REAL, lng REAL, rating_sum INTEGER DEFAULT 0, rating_n INTEGER DEFAULT 0, actualizado INTEGER);
+CREATE TABLE IF NOT EXISTS trips(id INTEGER PRIMARY KEY AUTOINCREMENT, clientId TEXT, clienteNombre TEXT, oLat REAL, oLng REAL, dLat REAL, dLng REAL, km REAL, precio REAL, status TEXT DEFAULT 'buscando', driverId TEXT, driverNombre TEXT, carro TEXT, chapa TEXT, driverTelefono TEXT, estrellas INTEGER, comentario TEXT, creado INTEGER);
+CREATE TABLE IF NOT EXISTS ratings(tripId INTEGER PRIMARY KEY, driverId TEXT, clientId TEXT, estrellas INTEGER, comentario TEXT, creado INTEGER);
+CREATE TABLE IF NOT EXISTS config(clave TEXT PRIMARY KEY, valor TEXT);
+CREATE TABLE IF NOT EXISTS otp(telefono TEXT PRIMARY KEY, code TEXT, exp INTEGER);
+CREATE TABLE IF NOT EXISTS recargas(id INTEGER PRIMARY KEY AUTOINCREMENT, driverId TEXT, monto REAL, comprobante TEXT, estado TEXT DEFAULT 'pendiente', creado INTEGER, resuelto INTEGER);
+INSERT OR IGNORE INTO config(clave,valor) VALUES('base','100'),('precioKm','250');
+INSERT OR IGNORE INTO config(clave,valor) VALUES
+ ('version_cliente','1.1.0'),
+ ('version_chofer','1.1.0'),
+ ('url_cliente','https://taxixpress.solution-webs.com/descargas/taxixpress-cliente.apk'),
+ ('url_chofer','https://taxixpress.solution-webs.com/descargas/taxixpress-chofer.apk'),
+ ('novedades_cliente','[]'),
+ ('novedades_chofer','[]'),
+ ('obligatoria_cliente','1'),
+ ('obligatoria_chofer','1'),
+ ('comision_porc','15'),
+ ('saldo_minimo','500'),
+ ('recarga_minima','1500'),
+ ('pago_tarjeta',''),
+ ('pago_telefono',''),
+ ('datos_pago','Paga por Transfermóvil y sube el comprobante'),
+ ('saldo_inicial_activo','0'),
+ ('saldo_inicial_monto','1000'),
+ ('version_admin','1.3.0'),
+ ('novedades_admin','[]'),
+ ('obligatoria_admin','1'),
+ ('tarifas_tipos','[{"id":"moto","nombre":"Moto","base":50,"km":150,"activo":true},{"id":"triciclo","nombre":"Triciclo","base":80,"km":180,"activo":true},{"id":"auto","nombre":"Auto básico","base":100,"km":250,"activo":true},{"id":"confort","nombre":"Confort","base":200,"km":350,"activo":true}]');
+`);
+// Migración suave para DB ya creadas
+for (const sql of [
+  'ALTER TABLE drivers ADD COLUMN foto_carro TEXT',
+  'ALTER TABLE drivers ADD COLUMN rating_sum INTEGER DEFAULT 0',
+  'ALTER TABLE drivers ADD COLUMN rating_n INTEGER DEFAULT 0',
+  'ALTER TABLE drivers ADD COLUMN licencia_frente TEXT',
+  'ALTER TABLE drivers ADD COLUMN licencia_atras TEXT',
+  'ALTER TABLE drivers ADD COLUMN foto_matricula TEXT',
+  'ALTER TABLE drivers ADD COLUMN marca TEXT',
+  'ALTER TABLE drivers ADD COLUMN modelo TEXT',
+  'ALTER TABLE drivers ADD COLUMN color TEXT',
+  'ALTER TABLE drivers ADD COLUMN clave_hash TEXT',
+  'ALTER TABLE drivers ADD COLUMN clave_salt TEXT',
+  'ALTER TABLE drivers ADD COLUMN categoria TEXT',
+  'ALTER TABLE drivers ADD COLUMN saldo REAL DEFAULT 0',
+  'ALTER TABLE drivers ADD COLUMN rechazado INTEGER DEFAULT 0',
+  'ALTER TABLE drivers ADD COLUMN motivo TEXT',
+  'ALTER TABLE trips ADD COLUMN comision REAL',
+  'ALTER TABLE trips ADD COLUMN comision_aplicada INTEGER DEFAULT 0',
+  'ALTER TABLE trips ADD COLUMN estrellas INTEGER',
+  'ALTER TABLE trips ADD COLUMN comentario TEXT',
+  'ALTER TABLE trips ADD COLUMN vehiculo TEXT',
+  'ALTER TABLE trips ADD COLUMN pago TEXT',
+]) { try { db.exec(sql); } catch (_) {} }
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: '8mb' }));
+// Fotos: se guardan en disco y se sirven en /fotos/xxx.jpg
+fs.mkdirSync('fotos', { recursive: true });
+app.use('/fotos', express.static(path.join(__dirname, 'fotos')));
+const subir = multer({ dest: 'fotos/', limits: { fileSize: 5 * 1024 * 1024 } });
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: '*' } });
+
+function token(uid, rol) { return jwt.sign({ uid, rol }, JWT_SECRET, { expiresIn: '60d' }); }
+function auth(req, res, next) {
+  const h = req.headers.authorization || '';
+  const t = h.startsWith('Bearer ') ? h.slice(7) : null;
+  if (!t) return res.status(401).json({ error: 'sin token' });
+  try { req.u = jwt.verify(t, JWT_SECRET); next(); }
+  catch { return res.status(401).json({ error: 'token malo' }); }
+}
+const normTel = (t) => String(t || '').replace(/[\s\-().]/g, '');
+
+// Auth teléfono Cuba: paso 1 pide código, paso 2 verifica (OTP en SQLite, sobrevive reinicios)
+app.post('/auth/phone/pedir', (req, res) => {
+  const telefono = normTel(req.body.telefono);
+  if (!telefono) return res.status(400).json({ error: 'falta telefono' });
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  db.prepare('INSERT INTO otp(telefono,code,exp) VALUES(?,?,?) ON CONFLICT(telefono) DO UPDATE SET code=excluded.code,exp=excluded.exp')
+    .run(telefono, code, Date.now() + 10 * 60 * 1000);
+  console.log(`OTP ${telefono}: ${code}`);
+  // En devolvemos el código solo si DEV_OTP=1 (para pruebas). En producción enviar por WhatsApp/SMS manual.
+  const dev = process.env.DEV_OTP === '1' ? code : undefined;
+  res.json({ ok: true, devCode: dev, msg: 'Código generado. Revisa WhatsApp.' });
+});
+app.post('/auth/phone/verificar', (req, res) => {
+  const telefono = normTel(req.body.telefono);
+  const { code, nombre, rol, carro, chapa } = req.body;
+  const o = db.prepare('SELECT * FROM otp WHERE telefono=?').get(telefono);
+  if (!o || o.code !== String(code || '').trim() || Date.now() > o.exp)
+    return res.status(401).json({ error: 'código malo o vencido. Pide uno nuevo.' });
+  db.prepare('DELETE FROM otp WHERE telefono=?').run(telefono);
+  const uid = 't_' + telefono.replace(/\D/g, '');
+  if (rol === 'chofer') {
+    db.prepare(`INSERT INTO users(id,nombre,email,foto,telefono,rol,creado) VALUES(?,?,null,null,?,'chofer',?)
+      ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre,telefono=excluded.telefono`).run(uid, nombre || telefono, telefono, Date.now());
+    db.prepare(`INSERT INTO drivers(id,nombre,telefono,carro,chapa,aprobado,online,actualizado) VALUES(?,?,?,?,?,0,0,?)
+      ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre,carro=excluded.carro,chapa=excluded.chapa`).run(uid, nombre || telefono, telefono, carro || '', chapa || '', Date.now());
+    const d = db.prepare('SELECT * FROM drivers WHERE id=?').get(uid);
+    return res.json({ token: token(uid, 'chofer'), aprobado: !!d.aprobado, uid });
+  }
+  db.prepare(`INSERT INTO users(id,nombre,telefono,rol,creado) VALUES(?,?,?,'cliente',?) ON CONFLICT(id) DO NOTHING`).run(uid, nombre || telefono, telefono, Date.now());
+  res.json({ token: token(uid, 'cliente'), uid });
+});
+
+// Salud
+app.get('/salud', (req, res) => res.json({ ok: true, hora: Date.now() }));
+app.get('/admin', (req, res) => res.sendFile(__dirname + '/admin.html'));
+
+// Descarga de la app de administración (protegida por la clave del panel).
+// No está enlazada en el sitio público.
+app.get('/admin/apk', (req, res) => {
+  const k = req.query.clave || req.headers['x-admin'];
+  if (k !== (process.env.ADMIN_KEY || 'admin123')) return res.status(403).send('No autorizado');
+  res.sendFile(__dirname + '/taxixpress-admin.apk');
+});
+app.get('/tarifas', (req, res) => {
+  const b = db.prepare("SELECT valor FROM config WHERE clave='base'").get().valor;
+  const p = db.prepare("SELECT valor FROM config WHERE clave='precioKm'").get().valor;
+  let tipos = [];
+  try { tipos = JSON.parse(db.prepare("SELECT valor FROM config WHERE clave='tarifas_tipos'").get().valor); } catch (_) {}
+  res.json({ base: Number(b), precioKm: Number(p), tipos: Array.isArray(tipos) ? tipos : [] });
+});
+
+// Versión publicada de cada app (público). La app lo consulta al abrir.
+function cfg(clave, def = '') {
+  const r = db.prepare('SELECT valor FROM config WHERE clave=?').get(clave);
+  return r ? r.valor : def;
+}
+app.get('/version/:app', (req, res) => {
+  const app = ['chofer', 'admin'].includes(req.params.app) ? req.params.app : 'cliente';
+  let novedades = [];
+  try { novedades = JSON.parse(cfg('novedades_' + app, '[]')); } catch (_) {}
+  const urlDef = app === 'admin' ? 'https://taxixpress.solution-webs.com/api/admin/apk' : '';
+  res.json({
+    version: cfg('version_' + app, '1.0.0'),
+    url: cfg('url_' + app, urlDef),
+    obligatoria: cfg('obligatoria_' + app, '1') === '1',
+    novedades: Array.isArray(novedades) ? novedades : [],
+  });
+});
+
+// ---- Buscador de lugares (geocodificación) con caché ----
+// Usa Photon (komoot) y cae a Nominatim. Se hace desde el servidor para
+// evitar los límites del servidor público desde cada teléfono.
+const _cacheBuscar = new Map();
+const _UA = { 'User-Agent': 'TaxiXpress/1.0 (cu.taxixpress)' };
+
+function nombreLugar(p) {
+  const partes = [p.name, p.street, p.district, p.locality, p.city, p.state, p.country]
+    .map((x) => (x == null ? '' : String(x).trim()))
+    .filter((x) => x.length > 0);
+  const vistos = [];
+  for (const x of partes) if (!vistos.includes(x)) vistos.push(x);
+  return vistos.slice(0, 3).join(', ');
+}
+
+app.get('/buscar', async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 3) return res.json([]);
+  const clave = q.toLowerCase();
+  const c = _cacheBuscar.get(clave);
+  if (c && Date.now() - c.t < 30 * 60 * 1000) return res.json(c.v);
+
+  let out = [];
+  // 1) Photon
+  try {
+    const r = await fetch(
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&lat=23.1136&lon=-82.3666`,
+      { headers: _UA });
+    if (r.ok) {
+      const j = await r.json();
+      for (const f of (j.features || [])) {
+        const p = f.properties || {};
+        if (String(p.countrycode || '').toUpperCase() !== 'CU') continue;
+        const co = (f.geometry || {}).coordinates || [];
+        if (co.length < 2) continue;
+        const nombre = nombreLugar(p);
+        if (!nombre) continue;
+        out.push({ nombre, lat: co[1], lng: co[0] });
+      }
+    }
+  } catch (_) {}
+
+  // 2) Nominatim si Photon no devolvió nada
+  if (out.length === 0) {
+    try {
+      const r = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(q)}&countrycodes=cu&limit=8&addressdetails=1&accept-language=es`,
+        { headers: _UA });
+      if (r.ok) {
+        const lista = await r.json();
+        out = lista.map((e) => ({
+          nombre: String(e.display_name || '').split(',').slice(0, 3).join(',').trim(),
+          lat: parseFloat(e.lat),
+          lng: parseFloat(e.lon),
+        })).filter((x) => x.nombre && !isNaN(x.lat) && !isNaN(x.lng));
+      }
+    } catch (_) {}
+  }
+
+  if (out.length > 0) _cacheBuscar.set(clave, { t: Date.now(), v: out });
+  res.json(out);
+});
+
+app.get('/reversa', async (req, res) => {
+  const lat = parseFloat(req.query.lat);
+  const lng = parseFloat(req.query.lng);
+  if (isNaN(lat) || isNaN(lng)) return res.json({ nombre: '' });
+  try {
+    const r = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}&limit=1`, { headers: _UA });
+    if (r.ok) {
+      const j = await r.json();
+      const f = (j.features || [])[0];
+      if (f && f.properties) {
+        const nombre = nombreLugar(f.properties);
+        if (nombre) return res.json({ nombre });
+      }
+    }
+  } catch (_) {}
+  try {
+    const r = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=16&addressdetails=1&accept-language=es`,
+      { headers: _UA });
+    if (r.ok) {
+      const j = await r.json();
+      const a = j.address || {};
+      const partes = [a.road, a.suburb, a.city || a.town || a.village || a.state].filter(Boolean);
+      return res.json({ nombre: partes.slice(0, 3).join(', ') });
+    }
+  } catch (_) {}
+  res.json({ nombre: '' });
+});
+
+// Auth Google: verifica idToken con Google, crea user/driver
+app.post('/auth/google', async (req, res) => {
+  try {
+    const { idToken, rol, carro, chapa, telefono, nombre } = req.body;
+    if (!idToken) return res.status(400).json({ error: 'falta idToken' });
+    const ticket = await client.verifyIdToken({ idToken, audience: GOOGLE_CLIENT_ID });
+    const p = ticket.getPayload();
+    const uid = 'g_' + p.sub;
+    const email = p.email, foto = p.picture, nom = nombre || p.name;
+    if (rol === 'chofer') {
+      db.prepare(`INSERT INTO users(id,nombre,email,foto,telefono,rol,creado) VALUES(?,?,?,?,?,'chofer',?)
+        ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre,email=excluded.email,foto=excluded.foto,telefono=excluded.telefono`)
+        .run(uid, nom, email, foto, telefono || '');
+      db.prepare(`INSERT INTO drivers(id,nombre,email,foto,carro,chapa,telefono,aprobado,online,actualizado) VALUES(?,?,?,?,?,?,?,0,0,?)
+        ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre,carro=excluded.carro,chapa=excluded.chapa,telefono=excluded.telefono,actualizado=excluded.actualizado`)
+        .run(uid, nom, email, foto, carro || '', chapa || '', telefono || '', Date.now());
+      const d = db.prepare('SELECT * FROM drivers WHERE id=?').get(uid);
+      return res.json({ token: token(uid, 'chofer'), aprobado: !!d.aprobado, uid });
+    } else {
+      db.prepare(`INSERT INTO users(id,nombre,email,foto,telefono,rol,creado) VALUES(?,?,?,?,?,'cliente',?)
+        ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre,email=excluded.email,foto=excluded.foto`)
+        .run(uid, nom, email, foto, telefono || '', Date.now());
+      return res.json({ token: token(uid, 'cliente'), uid });
+    }
+  } catch (e) { return res.status(401).json({ error: 'google invalido: ' + e.message }); }
+});
+
+// Entrada cliente SIN código: solo nombre + teléfono (+ foto opcional después)
+app.post('/auth/cliente', (req, res) => {
+  const telefono = normTel(req.body.telefono);
+  const nombre = String(req.body.nombre || telefono || 'Cliente').trim();
+  if (!telefono) return res.status(400).json({ error: 'falta telefono' });
+  const uid = 't_' + telefono.replace(/\D/g, '');
+  db.prepare(`INSERT INTO users(id,nombre,telefono,rol,creado) VALUES(?,?,?,'cliente',?)
+    ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre,telefono=excluded.telefono`)
+    .run(uid, nombre, telefono, Date.now());
+  res.json({ token: token(uid, 'cliente'), uid });
+});
+
+// Solicitud de chofer: datos + foto perfil + licencia (frente/atrás) + vehículo
+const fotosChofer = subir.fields([
+  { name: 'foto_perfil', maxCount: 1 },
+  { name: 'foto_carro', maxCount: 1 },
+  { name: 'licencia_frente', maxCount: 1 },
+  { name: 'licencia_atras', maxCount: 1 },
+  { name: 'foto_matricula', maxCount: 1 },
+]);
+app.post('/drivers/solicitud', fotosChofer, (req, res) => {
+  const telefono = normTel(req.body.telefono);
+  const nombre = String(req.body.nombre || '').trim();
+  const marca = String(req.body.marca || '').trim();
+  const modelo = String(req.body.modelo || '').trim();
+  const color = String(req.body.color || '').trim();
+  const chapa = String(req.body.chapa || '').trim();
+  const clave = String(req.body.clave || '');
+  const categoria = String(req.body.categoria || '').trim() || 'auto';
+  if (!telefono || !nombre || !marca || !modelo || !chapa || clave.length < 6)
+    return res.status(400).json({ error: 'Completa todos los datos y una contraseña de al menos 6 caracteres' });
+  const uid = 't_' + telefono.replace(/\D/g, '');
+  const lugar = (f) => {
+    if (!f) return null;
+    const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[f.mimetype] || '.jpg';
+    const final = f.filename + ext;
+    fs.renameSync(f.path, path.join('fotos', final));
+    return `/fotos/${final}`;
+  };
+  const pick = (n) => (req.files && req.files[n] ? lugar(req.files[n][0]) : null);
+  const fp = pick('foto_perfil');
+  const fc = pick('foto_carro');
+  const lf = pick('licencia_frente');
+  const la = pick('licencia_atras');
+  const fm = pick('foto_matricula');
+  const carro = `${marca} ${modelo}`.trim();
+
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(clave, salt, 32).toString('hex');
+
+  db.prepare(`INSERT INTO users(id,nombre,telefono,rol,creado) VALUES(?,?,?,'chofer',?)
+    ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre,telefono=excluded.telefono`)
+    .run(uid, nombre, telefono, Date.now());
+
+  const ex = db.prepare('SELECT id FROM drivers WHERE id=?').get(uid);
+  if (!ex) {
+    db.prepare(`INSERT INTO drivers(id,nombre,telefono,carro,chapa,marca,modelo,color,categoria,foto,foto_carro,licencia_frente,licencia_atras,foto_matricula,clave_hash,clave_salt,aprobado,online,actualizado)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,0,?)`)
+      .run(uid, nombre, telefono, carro, chapa, marca, modelo, color, categoria, fp, fc, lf, la, fm, hash, salt, Date.now());
+  } else {
+    const campos = {
+      nombre, telefono, carro, chapa, marca, modelo, color, categoria,
+      clave_hash: hash, clave_salt: salt, actualizado: Date.now(),
+      rechazado: 0, motivo: null, aprobado: ex.aprobado,
+    };
+    if (fp) campos.foto = fp;
+    if (fc) campos.foto_carro = fc;
+    if (lf) campos.licencia_frente = lf;
+    if (la) campos.licencia_atras = la;
+    if (fm) campos.foto_matricula = fm;
+    const cols = Object.keys(campos);
+    db.prepare(`UPDATE drivers SET ${cols.map((c) => c + '=?').join(',')} WHERE id=?`)
+      .run(...cols.map((c) => campos[c]), uid);
+  }
+  res.json({ ok: true, uid, token: token(uid, 'chofer'), msg: 'Solicitud enviada. Espera aprobación del admin.' });
+});
+
+// Entrada chofer: teléfono + contraseña (si la tiene)
+app.post('/drivers/login', (req, res) => {
+  const telefono = normTel(req.body.telefono);
+  const clave = String(req.body.clave || '');
+  if (!telefono) return res.status(400).json({ error: 'falta telefono' });
+  const uid = 't_' + telefono.replace(/\D/g, '');
+  const d = db.prepare('SELECT * FROM drivers WHERE id=?').get(uid);
+  if (!d) return res.status(404).json({ error: 'no existe solicitud con ese teléfono. Regístrate primero.' });
+  if (d.clave_hash && d.clave_salt) {
+    const h = crypto.scryptSync(clave, d.clave_salt, 32).toString('hex');
+    if (h !== d.clave_hash) return res.status(401).json({ error: 'contraseña incorrecta' });
+  }
+  res.json({
+    token: token(uid, 'chofer'), uid,
+    aprobado: !!d.aprobado,
+    rechazado: !!d.rechazado,
+    motivo: d.motivo || '',
+  });
+});
+
+// Estado del chofer (pendiente / aprobado / rechazado). La app lo consulta
+// para avisar al chofer aunque tenga la app cerrada.
+app.get('/driver/estado', auth, (req, res) => {
+  const d = db.prepare('SELECT nombre,categoria,aprobado,rechazado,motivo FROM drivers WHERE id=?').get(req.u.uid);
+  if (!d) return res.status(404).json({ error: 'no existe' });
+  res.json({
+    nombre: d.nombre || '',
+    categoria: d.categoria || '',
+    aprobado: !!d.aprobado,
+    rechazado: !!d.rechazado,
+    motivo: d.motivo || '',
+  });
+});
+
+// Cliente crea viaje
+app.post('/trips', auth, (req, res) => {
+  const { oLat, oLng, dLat, dLng, km, precio, vehiculo, pago } = req.body;
+  if (oLat == null || dLat == null) return res.status(400).json({ error: 'faltan coords' });
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.u.uid);
+  const r = db.prepare(`INSERT INTO trips(clientId,clienteNombre,oLat,oLng,dLat,dLng,km,precio,vehiculo,pago,status,creado)
+    VALUES(?,?,?,?,?,?,?,?,?,?, 'buscando',?)`)
+    .run(req.u.uid, u ? u.nombre : 'Cliente', oLat, oLng, dLat, dLng, km, precio,
+         vehiculo || 'auto', pago || 'efectivo', Date.now());
+  const trip = db.prepare('SELECT * FROM trips WHERE id=?').get(r.lastInsertRowid);
+  io.to('choferes').emit('nuevo_viaje', trip);
+  res.json(trip);
+});
+
+// Chofer reporta su posición (mientras está en la app, disponible)
+app.post('/driver/pos', auth, (req, res) => {
+  const { lat, lng } = req.body || {};
+  if (lat == null || lng == null) return res.status(400).json({ error: 'faltan coords' });
+  db.prepare('UPDATE drivers SET lat=?, lng=?, actualizado=? WHERE id=?')
+    .run(lat, lng, Date.now(), req.u.uid);
+  res.json({ ok: true });
+});
+
+// Choferes disponibles cerca (para el mapa del cliente)
+app.get('/drivers-cerca', auth, (req, res) => {
+  const hace = Date.now() - 5 * 60 * 1000; // posición de los últimos 5 min
+  const rows = db.prepare(`SELECT id, nombre, categoria, lat, lng FROM drivers
+    WHERE aprobado=1 AND lat IS NOT NULL AND lng IS NOT NULL AND actualizado > ?
+    LIMIT 100`).all(hace);
+  res.json(rows);
+});
+
+// Chofer ve buscando (solo viajes de SU categoría y que su saldo pueda cubrir)
+app.get('/trips/buscando', auth, (req, res) => {
+  // Expira viajes viejos que quedaron en 'buscando' (el cliente cerró la app
+  // sin cancelar). Así no siguen avisando a los choferes como falsas alertas.
+  db.prepare("UPDATE trips SET status='cancelado' WHERE status='buscando' AND creado < ?")
+    .run(Date.now() - 30 * 60 * 1000);
+  const d = db.prepare('SELECT categoria, aprobado, COALESCE(rechazado,0) as rechazado, COALESCE(saldo,0) as saldo FROM drivers WHERE id=?').get(req.u.uid);
+  const porc = Number(cfg('comision_porc', '15')) || 15;
+  const saldoMin = Number(cfg('saldo_minimo', '500')) || 500;
+  const saldo = d ? Number(d.saldo) : 0;
+  // Solo choferes aprobados ven carreras.
+  if (!d || !d.aprobado || d.rechazado) return res.json([]);
+  // Si no llega al mínimo, no ve ninguna carrera (debe recargar).
+  if (saldo < saldoMin) return res.json([]);
+  let rows;
+  if (d.categoria) {
+    rows = db.prepare("SELECT * FROM trips WHERE status='buscando' AND vehiculo=? ORDER BY creado DESC LIMIT 30").all(d.categoria);
+  } else {
+    rows = db.prepare("SELECT * FROM trips WHERE status='buscando' ORDER BY creado DESC LIMIT 30").all();
+  }
+  // Solo las carreras cuyo 15% el saldo puede cubrir
+  rows = rows.filter((t) => saldo >= (Number(t.precio) || 0) * porc / 100);
+  const conTel = rows.map(t => {
+    const u = db.prepare('SELECT telefono FROM users WHERE id=?').get(t.clientId);
+    return { ...t, clienteTelefono: u ? u.telefono : '' };
+  });
+  res.json(conTel);
+});
+
+// Chofer SE OFRECE (no acepta directo): pasa a 'ofrecido', el cliente confirma
+app.post('/trips/:id/aceptar', auth, (req, res) => {
+  const d = db.prepare('SELECT * FROM drivers WHERE id=?').get(req.u.uid);
+  if (!d) return res.status(403).json({ error: 'no eres chofer' });
+  if (!d.aprobado) return res.status(403).json({ error: 'chofer no aprobado' });
+  const t = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
+  if (!t || (t.status !== 'buscando' && t.status !== 'ofrecido')) return res.status(409).json({ error: 'viaje no disponible' });
+  if (d.categoria && t.vehiculo && d.categoria !== t.vehiculo)
+    return res.status(409).json({ error: 'el cliente pidió ' + t.vehiculo + ', tú eres ' + d.categoria });
+  db.prepare(`UPDATE trips SET status='ofrecido',driverId=?,driverNombre=?,carro=?,chapa=?,driverTelefono=? WHERE id=?`)
+    .run(d.id, d.nombre, d.carro, d.chapa, d.telefono, t.id);
+  const up = db.prepare('SELECT * FROM trips WHERE id=?').get(t.id);
+  io.to('trip_' + t.id).emit('viaje_actualizado', up);
+  io.to('choferes').emit('viaje_tomado', { id: t.id });
+  res.json(up);
+});
+
+// Chofer actualiza su posición por HTTP (para el proxy PHP sin WebSockets)
+app.post('/trips/:id/pos', auth, (req, res) => {
+  const { lat, lng } = req.body || {};
+  if (lat == null || lng == null) return res.status(400).json({ error: 'faltan coords' });
+  db.prepare('UPDATE drivers SET lat=?,lng=?,actualizado=? WHERE id=?')
+    .run(lat, lng, Date.now(), req.u.uid);
+  // Propaga en vivo por socket si hay alguno conectado
+  io.to('trip_' + req.params.id).emit('pos_chofer',
+    { lat, lng, driverId: req.u.uid, tripId: req.params.id });
+  res.json({ ok: true });
+});
+
+// Estado de un viaje (dueño o chofer asignado). Para chequeo si falla el socket.
+app.get('/trips/:id', auth, (req, res) => {
+  const t = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
+  if (!t) return res.status(404).json({ error: 'no existe' });
+  if (t.clientId !== req.u.uid && t.driverId !== req.u.uid)
+    return res.status(403).json({ error: 'no es tu viaje' });
+  const resp = { ...t };
+  const uc = db.prepare('SELECT telefono FROM users WHERE id=?').get(t.clientId);
+  resp.clienteTelefono = uc ? uc.telefono : '';
+  if (t.driverId) {
+    const d = db.prepare('SELECT foto, rating_sum, rating_n, lat, lng FROM drivers WHERE id=?').get(t.driverId);
+    if (d) {
+      resp.driverFoto = d.foto;
+      resp.driverRating = d.rating_n ? (d.rating_sum / d.rating_n) : 0;
+      resp.driverRatingN = d.rating_n;
+      resp.driverLat = d.lat;
+      resp.driverLng = d.lng;
+    }
+  }
+  res.json(resp);
+});
+
+// Cliente CONFIRMA al chofer ofrecido -> 'confirmado'
+app.post('/trips/:id/confirmar', auth, (req, res) => {
+  const t = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
+  if (!t || t.clientId !== req.u.uid) return res.status(403).json({ error: 'no es tu viaje' });
+  if (t.status !== 'ofrecido') return res.status(409).json({ error: 'sin oferta que confirmar' });
+  db.prepare(`UPDATE trips SET status='confirmado' WHERE id=?`).run(t.id);
+  const up = db.prepare('SELECT * FROM trips WHERE id=?').get(t.id);
+  io.to('trip_' + t.id).emit('viaje_actualizado', up);
+  res.json(up);
+});
+
+// Cliente RECHAZA la oferta -> vuelve a 'buscando' para otros choferes
+app.post('/trips/:id/rechazar-oferta', auth, (req, res) => {
+  const t = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
+  if (!t || t.clientId !== req.u.uid) return res.status(403).json({ error: 'no es tu viaje' });
+  db.prepare(`UPDATE trips SET status='buscando',driverId=NULL,driverNombre=NULL,carro=NULL,chapa=NULL,driverTelefono=NULL WHERE id=?`).run(t.id);
+  const up = db.prepare('SELECT * FROM trips WHERE id=?').get(t.id);
+  io.to('trip_' + t.id).emit('viaje_actualizado', up);
+  io.to('choferes').emit('nuevo_viaje', up);
+  res.json(up);
+});
+
+// Cambiar estado (chofer o cliente)
+app.post('/trips/:id/estado', auth, (req, res) => {
+  const { estado } = req.body; // aceptado, encurso, terminado, cancelado
+  db.prepare('UPDATE trips SET status=? WHERE id=?').run(estado, req.params.id);
+  // Al terminar, se descuenta la comisión del saldo del chofer (una sola vez)
+  if (estado === 'terminado') {
+    const t = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
+    if (t && t.driverId && !t.comision_aplicada) {
+      const porc = Number(cfg('comision_porc', '15')) || 15;
+      const comision = Math.round((Number(t.precio) || 0) * porc / 100);
+      db.prepare('UPDATE trips SET comision=?, comision_aplicada=1 WHERE id=?').run(comision, t.id);
+      db.prepare('UPDATE drivers SET saldo = COALESCE(saldo,0) - ? WHERE id=?').run(comision, t.driverId);
+    }
+  }
+  const up = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
+  io.to('trip_' + req.params.id).emit('viaje_actualizado', up);
+  res.json(up);
+});
+
+// ---- Billetera del chofer ----
+// Saldo + datos de configuración
+app.get('/driver/billetera', auth, (req, res) => {
+  const d = db.prepare('SELECT COALESCE(saldo,0) as saldo FROM drivers WHERE id=?').get(req.u.uid);
+  const porc = Number(cfg('comision_porc', '15')) || 15;
+  const pend = db.prepare("SELECT id,monto,estado,creado FROM recargas WHERE driverId=? ORDER BY creado DESC LIMIT 20").all(req.u.uid);
+  res.json({
+    saldo: d ? Number(d.saldo) : 0,
+    comision_porc: porc,
+    saldo_minimo: Number(cfg('saldo_minimo', '500')) || 500,
+    recarga_minima: Number(cfg('recarga_minima', '1500')) || 1500,
+    pago_tarjeta: cfg('pago_tarjeta', ''),
+    pago_telefono: cfg('pago_telefono', ''),
+    datos_pago: cfg('datos_pago', ''),
+    recargas: pend,
+  });
+});
+
+// El chofer sube su comprobante de recarga
+const compRecarga = subir.single('comprobante');
+app.post('/driver/recarga', auth, compRecarga, (req, res) => {
+  const monto = Number(req.body.monto) || 0;
+  const minimo = Number(cfg('recarga_minima', '1500')) || 1500;
+  if (monto < minimo) return res.status(400).json({ error: 'La recarga mínima es ' + minimo + ' CUP' });
+  if (!req.file) return res.status(400).json({ error: 'Falta la foto del comprobante' });
+  const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[req.file.mimetype] || '.jpg';
+  const final = req.file.filename + ext;
+  fs.renameSync(req.file.path, path.join('fotos', final));
+  const r = db.prepare('INSERT INTO recargas(driverId,monto,comprobante,estado,creado) VALUES(?,?,?,?,?)')
+    .run(req.u.uid, monto, '/fotos/' + final, 'pendiente', Date.now());
+  res.json({ ok: true, id: r.lastInsertRowid, msg: 'Recarga enviada. Espera aprobación.' });
+});
+
+app.get('/mis-viajes', auth, (req, res) => {
+  const rows = db.prepare('SELECT * FROM trips WHERE clientId=? OR driverId=? ORDER BY creado DESC LIMIT 50').all(req.u.uid, req.u.uid);
+  res.json(rows);
+});
+
+// Subir foto perfil o carro (multipart campo "foto"). Devuelve {url}
+app.post('/subir-foto', auth, subir.single('foto'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'sin foto' });
+  const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[req.file.mimetype] || '.jpg';
+  const final = req.file.filename + ext;
+  fs.renameSync(req.file.path, path.join('fotos', final));
+  const url = `/fotos/${final}`;
+  const { tipo } = req.body; // 'perfil' o 'carro'
+  if (req.u.rol === 'chofer') {
+    if (tipo === 'carro') db.prepare('UPDATE drivers SET foto_carro=? WHERE id=?').run(url, req.u.uid);
+    else { db.prepare('UPDATE drivers SET foto=? WHERE id=?').run(url, req.u.uid); }
+    db.prepare('UPDATE users SET foto=? WHERE id=?').run(url, req.u.uid);
+  } else {
+    db.prepare('UPDATE users SET foto=? WHERE id=?').run(url, req.u.uid);
+  }
+  res.json({ url });
+});
+
+// Mi perfil (cliente o chofer con rating)
+app.get('/perfil', auth, (req, res) => {
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.u.uid);
+  if (!u) return res.status(404).json({ error: 'no existe' });
+  let extra = null;
+  if (req.u.rol === 'chofer') {
+    const d = db.prepare('SELECT * FROM drivers WHERE id=?').get(req.u.uid);
+    if (d) extra = { ...d, rating: d.rating_n ? (d.rating_sum / d.rating_n) : 0 };
+  }
+  res.json({ user: u, driver: extra });
+});
+
+// Editar perfil
+app.put('/perfil', auth, (req, res) => {
+  const { nombre, carro, chapa, telefono } = req.body;
+  if (nombre) db.prepare('UPDATE users SET nombre=? WHERE id=?').run(nombre, req.u.uid);
+  if (telefono) db.prepare('UPDATE users SET telefono=? WHERE id=?').run(telefono, req.u.uid);
+  if (req.u.rol === 'chofer') {
+    if (nombre) db.prepare('UPDATE drivers SET nombre=? WHERE id=?').run(nombre, req.u.uid);
+    if (carro) db.prepare('UPDATE drivers SET carro=? WHERE id=?').run(carro, req.u.uid);
+    if (chapa) db.prepare('UPDATE drivers SET chapa=? WHERE id=?').run(chapa, req.u.uid);
+    if (telefono) db.prepare('UPDATE drivers SET telefono=? WHERE id=?').run(telefono, req.u.uid);
+  }
+  res.json({ ok: true });
+});
+
+// Cliente valora al chofer (1-5 estrellas + comentario) al terminar el viaje
+app.post('/trips/:id/valorar', auth, (req, res) => {
+  const { estrellas, comentario } = req.body;
+  const e = Number(estrellas);
+  if (!e || e < 1 || e > 5) return res.status(400).json({ error: 'estrellas 1-5' });
+  const t = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
+  if (!t || t.clientId !== req.u.uid) return res.status(403).json({ error: 'no es tu viaje' });
+  if (!t.driverId) return res.status(409).json({ error: 'sin chofer' });
+  db.prepare('INSERT INTO ratings(tripId,driverId,clientId,estrellas,comentario,creado) VALUES(?,?,?,?,?,?) ON CONFLICT(tripId) DO UPDATE SET estrellas=excluded.estrellas,comentario=excluded.comentario')
+    .run(t.id, t.driverId, req.u.uid, e, comentario || '', Date.now());
+  db.prepare('UPDATE trips SET estrellas=?,comentario=? WHERE id=?').run(e, comentario || '', t.id);
+  const d = db.prepare('SELECT rating_sum,rating_n FROM drivers WHERE id=?').get(t.driverId);
+  if (d) db.prepare('UPDATE drivers SET rating_sum=?,rating_n=? WHERE id=?').run((d.rating_sum || 0) + e, (d.rating_n || 0) + 1, t.driverId);
+  res.json({ ok: true });
+});
+
+// Info pública del chofer (foto, carro, rating) para mostrar al cliente
+app.get('/drivers/:id', auth, (req, res) => {
+  const d = db.prepare('SELECT id,nombre,foto,foto_carro,carro,chapa,rating_sum,rating_n FROM drivers WHERE id=?').get(req.params.id);
+  if (!d) return res.status(404).json({ error: 'no existe' });
+  res.json({ ...d, rating: d.rating_n ? (d.rating_sum / d.rating_n) : 0 });
+});
+
+// Admin: aprobar chofer, cambiar tarifas
+function esAdmin(req, res) {
+  if (req.headers['x-admin'] !== (process.env.ADMIN_KEY || 'admin123')) {
+    res.status(403).json({ error: 'clave admin mala' });
+    return false;
+  }
+  return true;
+}
+app.get('/admin/drivers', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  res.json(db.prepare('SELECT * FROM drivers WHERE COALESCE(rechazado,0)=0 ORDER BY actualizado DESC LIMIT 100').all());
+});
+app.get('/admin/trips', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  res.json(db.prepare('SELECT * FROM trips ORDER BY creado DESC LIMIT 50').all());
+});
+app.post('/admin/aprobar', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const d = db.prepare('SELECT COALESCE(saldo,0) as saldo FROM drivers WHERE id=?').get(req.body.driverId);
+  db.prepare('UPDATE drivers SET aprobado=1, rechazado=0, motivo=NULL WHERE id=?').run(req.body.driverId);
+  // Saldo de bienvenida al aprobar (si está activado en el panel).
+  if (cfg('saldo_inicial_activo', '0') === '1' && d && Number(d.saldo) === 0) {
+    const monto = Number(cfg('saldo_inicial_monto', '1000')) || 0;
+    if (monto > 0) db.prepare('UPDATE drivers SET saldo=? WHERE id=?').run(monto, req.body.driverId);
+  }
+  res.json({ ok: true });
+});
+app.post('/admin/rechazar', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const id = req.body.driverId;
+  const motivo = String(req.body.motivo || '').trim();
+  // No se borra: se marca como rechazado para poder avisarle al chofer.
+  db.prepare('UPDATE drivers SET aprobado=0, rechazado=1, motivo=?, online=0 WHERE id=?')
+    .run(motivo || null, id);
+  res.json({ ok: true });
+});
+// Elimina un chofer definitivamente (perfil, usuario y sus recargas).
+app.post('/admin/eliminar', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const id = req.body.driverId;
+  db.prepare('DELETE FROM recargas WHERE driverId=?').run(id);
+  db.prepare('DELETE FROM drivers WHERE id=?').run(id);
+  db.prepare("DELETE FROM users WHERE id=? AND rol='chofer'").run(id);
+  res.json({ ok: true });
+});
+app.post('/admin/tarifas', (req, res) => {
+  if (req.headers['x-admin'] !== (process.env.ADMIN_KEY || 'admin123'))
+    return res.status(403).json({ error: 'no admin' });
+  if (req.body.base != null)
+    db.prepare("UPDATE config SET valor=? WHERE clave='base'").run(String(req.body.base));
+  if (req.body.precioKm != null)
+    db.prepare("UPDATE config SET valor=? WHERE clave='precioKm'").run(String(req.body.precioKm));
+  if (Array.isArray(req.body.tipos)) {
+    const limpio = req.body.tipos.map((t) => ({
+      id: String(t.id || '').trim() || 'auto',
+      nombre: String(t.nombre || '').trim() || 'Auto',
+      base: Number(t.base) || 0,
+      km: Number(t.km) || 0,
+      activo: t.activo !== false,
+    }));
+    db.prepare('INSERT INTO config(clave,valor) VALUES(?,?) ON CONFLICT(clave) DO UPDATE SET valor=excluded.valor')
+      .run('tarifas_tipos', JSON.stringify(limpio));
+  }
+  res.json({ ok: true });
+});
+
+// Versiones y novedades (admin)
+function setCfg(clave, valor) {
+  db.prepare('INSERT INTO config(clave,valor) VALUES(?,?) ON CONFLICT(clave) DO UPDATE SET valor=excluded.valor')
+    .run(clave, String(valor));
+}
+app.get('/admin/version', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const leer = (app) => {
+    let nov = [];
+    try { nov = JSON.parse(cfg('novedades_' + app, '[]')); } catch (_) {}
+    return {
+      version: cfg('version_' + app, '1.0.0'),
+      url: cfg('url_' + app, ''),
+      obligatoria: cfg('obligatoria_' + app, '1') === '1',
+      novedades: Array.isArray(nov) ? nov : [],
+    };
+  };
+  res.json({ cliente: leer('cliente'), chofer: leer('chofer') });
+});
+app.post('/admin/version', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  for (const app of ['cliente', 'chofer']) {
+    const d = req.body[app];
+    if (!d) continue;
+    if (d.version != null) setCfg('version_' + app, String(d.version).trim());
+    if (d.url != null) setCfg('url_' + app, String(d.url).trim());
+    if (d.obligatoria != null) setCfg('obligatoria_' + app, d.obligatoria ? '1' : '0');
+    if (d.novedades != null) {
+      let lista = d.novedades;
+      if (typeof lista === 'string') lista = lista.split('\n').map(s => s.trim()).filter(Boolean);
+      setCfg('novedades_' + app, JSON.stringify(Array.isArray(lista) ? lista : []));
+    }
+  }
+  res.json({ ok: true });
+});
+
+// ---- Admin: comisión, billetera y recargas ----
+app.get('/admin/comision', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  res.json({
+    comision_porc: Number(cfg('comision_porc', '15')) || 15,
+    saldo_minimo: Number(cfg('saldo_minimo', '500')) || 500,
+    recarga_minima: Number(cfg('recarga_minima', '1500')) || 1500,
+    pago_tarjeta: cfg('pago_tarjeta', ''),
+    pago_telefono: cfg('pago_telefono', ''),
+    datos_pago: cfg('datos_pago', ''),
+    saldo_inicial_activo: cfg('saldo_inicial_activo', '0') === '1',
+    saldo_inicial_monto: Number(cfg('saldo_inicial_monto', '1000')) || 0,
+  });
+});
+app.post('/admin/comision', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const { comision_porc, saldo_minimo, recarga_minima, pago_tarjeta, pago_telefono, datos_pago, saldo_inicial_activo, saldo_inicial_monto } = req.body;
+  if (comision_porc != null) setCfg('comision_porc', String(Number(comision_porc) || 0));
+  if (saldo_minimo != null) setCfg('saldo_minimo', String(Number(saldo_minimo) || 0));
+  if (recarga_minima != null) setCfg('recarga_minima', String(Number(recarga_minima) || 0));
+  if (pago_tarjeta != null) setCfg('pago_tarjeta', String(pago_tarjeta));
+  if (pago_telefono != null) setCfg('pago_telefono', String(pago_telefono));
+  if (datos_pago != null) setCfg('datos_pago', String(datos_pago));
+  if (saldo_inicial_activo != null) setCfg('saldo_inicial_activo', saldo_inicial_activo ? '1' : '0');
+  if (saldo_inicial_monto != null) setCfg('saldo_inicial_monto', String(Number(saldo_inicial_monto) || 0));
+  res.json({ ok: true });
+});
+
+// Saldos de los choferes
+app.get('/admin/saldos', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const rows = db.prepare('SELECT id,nombre,telefono,categoria,categoria as tipo,COALESCE(saldo,0) as saldo,aprobado FROM drivers WHERE COALESCE(rechazado,0)=0 ORDER BY saldo ASC').all();
+  res.json(rows);
+});
+
+// Recargas (pendientes primero)
+app.get('/admin/recargas', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const rows = db.prepare(`SELECT r.*, d.nombre as driverNombre, d.telefono as driverTelefono, COALESCE(d.saldo,0) as saldo
+    FROM recargas r LEFT JOIN drivers d ON d.id=r.driverId
+    ORDER BY (r.estado='pendiente') DESC, r.creado DESC LIMIT 100`).all();
+  res.json(rows);
+});
+
+// Solo el conteo/última recarga pendiente (para notificaciones de la app admin)
+app.get('/admin/recargas-pend', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const rows = db.prepare(`SELECT r.id, r.monto, r.creado, d.nombre as driverNombre, d.telefono as driverTelefono
+    FROM recargas r LEFT JOIN drivers d ON d.id=r.driverId
+    WHERE r.estado='pendiente' ORDER BY r.creado DESC`).all();
+  res.json({ count: rows.length, ultima: rows[0] || null });
+});
+// Choferes pendientes de aprobación (para avisar a la app admin)
+app.get('/admin/choferes-pend', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const rows = db.prepare(`SELECT id, nombre, telefono, categoria, actualizado
+    FROM drivers WHERE COALESCE(aprobado,0)=0 AND COALESCE(rechazado,0)=0
+    ORDER BY actualizado DESC`).all();
+  res.json({ count: rows.length, ultimo: rows[0] || null });
+});
+app.post('/admin/recarga/aprobar', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const r = db.prepare('SELECT * FROM recargas WHERE id=?').get(req.body.id);
+  if (!r) return res.status(404).json({ error: 'no existe' });
+  if (r.estado !== 'pendiente') return res.status(409).json({ error: 'ya fue resuelta' });
+  db.prepare("UPDATE recargas SET estado='aprobada', resuelto=? WHERE id=?").run(Date.now(), r.id);
+  db.prepare('UPDATE drivers SET saldo = COALESCE(saldo,0) + ? WHERE id=?').run(Number(r.monto) || 0, r.driverId);
+  res.json({ ok: true });
+});
+app.post('/admin/recarga/rechazar', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  db.prepare("UPDATE recargas SET estado='rechazada', resuelto=? WHERE id=?").run(Date.now(), req.body.id);
+  res.json({ ok: true });
+});
+
+// Versión de la app de administración (protegida)
+app.get('/admin/version-admin', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  let nov = [];
+  try { nov = JSON.parse(cfg('novedades_admin', '[]')); } catch (_) {}
+  res.json({
+    version: cfg('version_admin', '1.0.0'),
+    url: 'https://taxixpress.solution-webs.com/api/admin/apk',
+    obligatoria: cfg('obligatoria_admin', '1') === '1',
+    novedades: Array.isArray(nov) ? nov : [],
+  });
+});
+
+io.use((socket, next) => {
+  const t = socket.handshake.auth && socket.handshake.auth.token;
+  if (!t) return next();
+  try { socket.u = jwt.verify(t, JWT_SECRET); } catch {}
+  next();
+});
+io.on('connection', (socket) => {
+  socket.on('soy_chofer', () => socket.join('choferes'));
+  socket.on('ver_viaje', (id) => socket.join('trip_' + id));
+  socket.on('mi_pos', (d) => {
+    if (!socket.u || d == null || d.lat == null) return;
+    db.prepare('UPDATE drivers SET lat=?,lng=?,actualizado=? WHERE id=?')
+      .run(d.lat, d.lng, Date.now(), socket.u.uid);
+    // Retransmite al viaje activo para que el cliente vea su taxi en vivo
+    if (d.tripId != null) {
+      io.to('trip_' + d.tripId).emit('pos_chofer',
+        { lat: d.lat, lng: d.lng, driverId: socket.u.uid, tripId: d.tripId });
+    }
+  });
+});
+
+server.listen(PORT, '0.0.0.0', () => console.log('TaxiXpress backend en puerto ' + PORT));
