@@ -10,7 +10,6 @@ import 'api.dart';
 import 'gps.dart';
 import 'lugares.dart';
 import 'telefono.dart';
-import 'actualizacion.dart';
 import 'splash.dart';
 
 // Identidad TaxiXpress — "Tu viaje, más cerca"
@@ -36,7 +35,7 @@ class TaxiXpressApp extends StatelessWidget {
       title: 'TaxiXpress',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(useMaterial3: true, colorSchemeSeed: CM.navy),
-      home: const PantallaCarga(child: VigilanteVersion(app: 'cliente', child: Puerta())),
+      home: const PantallaCarga(child: Puerta()),
     );
   }
 }
@@ -615,7 +614,7 @@ class _HomeState extends State<Home> {
       children: [
         TileLayer(
           urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          userAgentPackageName: 'cu.taxicuba.taxicuba',
+          userAgentPackageName: 'com.solution_webs.taxixpress',
         ),
         if (store.ruta.length >= 2)
           PolylineLayer(polylines: [Polyline(points: store.ruta, strokeWidth: 5, color: Colors.blue)]),
@@ -856,7 +855,7 @@ class _HomeState extends State<Home> {
         ),
         children: [
           TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'cu.taxicuba.taxicuba'),
+              userAgentPackageName: 'com.solution_webs.taxixpress'),
         ],
       )),
       // Alfiler 📍 fijo en el centro: la punta marca el punto
@@ -938,7 +937,7 @@ class _HomeState extends State<Home> {
           children: [
             TileLayer(
               urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'cu.taxicuba.taxicuba',
+              userAgentPackageName: 'com.solution_webs.taxixpress',
             ),
             if (store.ruta.isNotEmpty)
               PolylineLayer(polylines: [Polyline(points: store.ruta, strokeWidth: 5, color: Colors.blue)]),
