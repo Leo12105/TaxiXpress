@@ -8,7 +8,7 @@ import 'api.dart';
 /// (El backend consulta Photon/Nominatim con caché, evitando los límites
 /// del servidor público directo desde cada teléfono.)
 class Lugares {
-  /// Nombre corto tipo "Vedado, La Habana" desde coordenadas.
+  /// Nombre corto tipo "barrio, ciudad" desde coordenadas.
   static Future<String> nombreDe(LatLng p) async {
     try {
       final u = Uri.parse('${Api.base}/reversa?lat=${p.latitude}&lng=${p.longitude}');

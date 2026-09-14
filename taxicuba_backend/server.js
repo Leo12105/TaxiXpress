@@ -14,6 +14,8 @@ const crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const JWT_SECRET = process.env.JWT_SECRET || 'taxicuba-secreto-cambiar';
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const REGION_LAT = process.env.REGION_LAT || '23.1136';
+const REGION_LNG = process.env.REGION_LNG || '-82.3666';
 const client = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 const db = new Database('taxicuba.db');
@@ -201,7 +203,7 @@ app.get('/buscar', async (req, res) => {
   // 1) Photon
   try {
     const r = await fetch(
-      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&lat=23.1136&lon=-82.3666`,
+      `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&lat=${REGION_LAT}&lon=${REGION_LNG}`,
       { headers: _UA });
     if (r.ok) {
       const j = await r.json();

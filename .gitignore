@@ -23,3 +23,11 @@
 # Sistema
 .DS_Store
 Thumbs.db
+
+# Despliegue local (no forma parte del código del producto)
+docker-compose.yml
+nginx/
+web_apps/
+session.json
+taxicuba_backend/Dockerfile
+taxicuba_backend/.dockerignore

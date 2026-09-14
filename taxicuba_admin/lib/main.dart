@@ -35,6 +35,12 @@ class _PuertaAdminState extends State<PuertaAdmin> {
   bool cargando = false;
   String? error;
 
+  @override
+  void initState() {
+    super.initState();
+    ApiAdmin.cargarProvincia().then((_) { if (mounted) setState(() {}); });
+  }
+
   Future<void> entrar() async {
     if (claveC.text.trim().isEmpty) {
       setState(() => error = 'Escribe la clave');
@@ -73,6 +79,20 @@ class _PuertaAdminState extends State<PuertaAdmin> {
               const Text('Panel de administración',
                   style: TextStyle(color: Colors.white70)),
               const SizedBox(height: 28),
+              DropdownButtonFormField<Provincia>(
+                initialValue: ApiAdmin.provincia,
+                dropdownColor: const Color(0xFF16324F),
+                style: const TextStyle(color: Colors.white),
+                decoration: InputDecoration(
+                  labelText: 'Provincia',
+                  labelStyle: const TextStyle(color: Colors.white70),
+                  filled: true, fillColor: Colors.white10,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+                items: provincias.map((p) => DropdownMenuItem(value: p, child: Text(p.nombre))).toList(),
+                onChanged: (p) { if (p != null) ApiAdmin.elegirProvincia(p).then((_) => setState((){})); },
+              ),
+              const SizedBox(height: 14),
               TextField(
                 controller: claveC,
                 obscureText: true,

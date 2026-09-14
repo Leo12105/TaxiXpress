@@ -120,7 +120,7 @@ class _PuertaChoferState extends State<PuertaChofer> {
   @override
   void initState() {
     super.initState();
-    ApiChofer.cargarToken().then((_) async {
+    ApiChofer.cargarProvincia().then((_) => ApiChofer.cargarToken()).then((_) async {
       if (ApiChofer.token != null) {
         try {
           final p = await ApiChofer.perfil();
@@ -259,6 +259,13 @@ class _PuertaChoferState extends State<PuertaChofer> {
             Expanded(child: ChoiceChip(label: const Text('Entrar'),
               selected: !esRegistro, onSelected: (_) => setState(() => esRegistro = false))),
           ]),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<Provincia>(
+            initialValue: ApiChofer.provincia,
+            decoration: const InputDecoration(labelText: 'Provincia', border: OutlineInputBorder()),
+            items: provincias.map((p) => DropdownMenuItem(value: p, child: Text(p.nombre))).toList(),
+            onChanged: (p) { if (p != null) ApiChofer.elegirProvincia(p).then((_) => setState((){})); },
+          ),
           const SizedBox(height: 16),
           if (!esRegistro) ...[
             const Text('Entra con tu teléfono y contraseña',
@@ -684,7 +691,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   bool online = true; // conectado = listo para recibir viajes
   ml.MapLibreMapController? _mlCtrl;
   ml.MapLibreMapController? _mlCtrlViaje;
-  LatLng miPos = const LatLng(23.1136, -82.3666);
+  LatLng miPos = ApiChofer.provincia.centro;
   List<Viaje> solicitudes = [];
   Viaje? viajeActivo;
   String faseViaje = ''; // aceptado, llegado, encurso

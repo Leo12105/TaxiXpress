@@ -58,7 +58,7 @@ class _PuertaState extends State<Puerta> {
   @override
   void initState() {
     super.initState();
-    Api.cargarToken().then((_) async {
+    Api.cargarProvincia().then((_) => Api.cargarToken()).then((_) async {
       if (Api.token != null) {
         try {
           await Api.perfil(); // valida que el token siga vivo en el servidor
@@ -101,6 +101,13 @@ class _PuertaState extends State<Puerta> {
           const SizedBox(height: 20),
           const Text('Bienvenido', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
           const Text('Pon tus datos para pedir taxi'),
+          const SizedBox(height: 16),
+          DropdownButtonFormField<Provincia>(
+            initialValue: Api.provincia,
+            decoration: const InputDecoration(labelText: 'Provincia', border: OutlineInputBorder()),
+            items: provincias.map((p) => DropdownMenuItem(value: p, child: Text(p.nombre))).toList(),
+            onChanged: (p) { if (p != null) Api.elegirProvincia(p).then((_) => setState((){})); },
+          ),
           const SizedBox(height: 12),
           TextField(controller: nombreC, decoration: const InputDecoration(labelText: 'Tu nombre', border: OutlineInputBorder())),
           const SizedBox(height: 8),
@@ -261,7 +268,7 @@ class _HomeState extends State<Home> {
       store.mensaje = 'Origen detectado. Elige tu destino.';
       store.update();
     } catch (_) {
-      store.origenTxt = 'La Habana, Cuba';
+      store.origenTxt = '${Api.provincia.nombre}, Cuba';
       store.update();
     }
   }
@@ -321,7 +328,7 @@ class _HomeState extends State<Home> {
         recto += _haversine(puntos[i], puntos[i + 1]);
       }
       store.km = recto * 1.3;
-      store.min = store.km / 30 * 60; // 30 km/h promedio Habana
+      store.min = store.km / 30 * 60; // 30 km/h promedio
       store.ruta = puntos;
       store.mensaje = 'Sin ruta por calles (internet/OSM). Estimado recto: ${store.km.toStringAsFixed(2)} km';
     }
@@ -363,7 +370,7 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> confirmarOrigenAjustado() async {
-    LatLng centro = store.origen ?? const LatLng(23.1136, -82.3666);
+    LatLng centro = store.origen ?? Api.provincia.centro;
     final t = _mlCtrlAjuste?.cameraPosition?.target;
     if (t != null) centro = LatLng(t.latitude, t.longitude);
     store.origen = centro;
@@ -686,7 +693,7 @@ class _HomeState extends State<Home> {
   }
 
   Widget _mapa() {
-    final o = store.origen ?? const LatLng(23.1136, -82.3666);
+    final o = store.origen ?? Api.provincia.centro;
     return ml.MapLibreMap(
       key: const ValueKey('mapa-busqueda'),
       styleString: 'https://tiles.openfreemap.org/styles/liberty',
@@ -1103,8 +1110,8 @@ class _HomeState extends State<Home> {
         key: const ValueKey('mapa-ajuste'),
         styleString: 'https://tiles.openfreemap.org/styles/liberty',
         initialCameraPosition: ml.CameraPosition(
-          target: ml.LatLng((store.origen ?? const LatLng(23.1136, -82.3666)).latitude,
-                            (store.origen ?? const LatLng(23.1136, -82.3666)).longitude),
+          target: ml.LatLng((store.origen ?? Api.provincia.centro).latitude,
+                            (store.origen ?? Api.provincia.centro).longitude),
           zoom: 17),
         cameraTargetBounds: ml.CameraTargetBounds(ml.LatLngBounds(
           southwest: const ml.LatLng(19.60, -85.10), northeast: const ml.LatLng(23.50, -73.85))),
@@ -1168,7 +1175,7 @@ class _HomeState extends State<Home> {
 
   // Mapa en vivo del viaje (cliente)
   Widget _mapaEnVivo() {
-    final target = store.posTaxi ?? store.origen ?? const LatLng(23.1136, -82.3666);
+    final target = store.posTaxi ?? store.origen ?? Api.provincia.centro;
     return Stack(children: [
       Positioned.fill(
         child: ml.MapLibreMap(

@@ -1,9 +1,42 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+// URLs de producción. Para pruebas locales se sobreescriben con --dart-define.
+const _apiHabana = String.fromEnvironment('API_HABANA',
+    defaultValue: 'https://taxixpress.solution-webs.com/api');
+const _apiHolguin = String.fromEnvironment('API_HOLGUIN',
+    defaultValue: 'https://taxixpress.solution-webs.com/api-holguin');
+
+class Provincia {
+  final String id;
+  final String nombre;
+  final String base;
+  const Provincia(this.id, this.nombre, this.base);
+}
+
+const provincias = <Provincia>[
+  Provincia('habana', 'La Habana', _apiHabana),
+  Provincia('holguin', 'Holguín', _apiHolguin),
+];
 
 class ApiAdmin {
-  static const base = 'https://taxixpress.solution-webs.com/api';
+  static String base = provincias.first.base;
+  static Provincia provincia = provincias.first;
   static String? clave;
+
+  static Future<void> cargarProvincia() async {
+    final id = (await SharedPreferences.getInstance()).getString('provincia_admin');
+    provincia = provincias.firstWhere((p) => p.id == id, orElse: () => provincias.first);
+    base = provincia.base;
+  }
+
+  static Future<void> elegirProvincia(Provincia p) async {
+    provincia = p;
+    base = p.base;
+    clave = null; // la clave se valida contra la provincia elegida
+    (await SharedPreferences.getInstance()).setString('provincia_admin', p.id);
+  }
 
   static Map<String, String> headers() => {
         'Content-Type': 'application/json',

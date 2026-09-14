@@ -1,14 +1,49 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:socket_io_client/socket_io_client.dart' as io;
 
+// URLs de producción. Para pruebas locales se sobreescriben con --dart-define.
+const _apiHabana = String.fromEnvironment('API_HABANA',
+    defaultValue: 'https://taxixpress.solution-webs.com/api');
+const _apiHolguin = String.fromEnvironment('API_HOLGUIN',
+    defaultValue: 'https://taxixpress.solution-webs.com/api-holguin');
+
+class Provincia {
+  final String id;
+  final String nombre;
+  final String base;
+  final double lat;
+  final double lng;
+  const Provincia(this.id, this.nombre, this.base, this.lat, this.lng);
+  LatLng get centro => LatLng(lat, lng);
+}
+
+const provincias = <Provincia>[
+  Provincia('habana', 'La Habana', _apiHabana, 23.1136, -82.3666),
+  Provincia('holguin', 'Holguín', _apiHolguin, 20.8869, -76.2592),
+];
+
 class ApiChofer {
-  static const base = 'https://taxixpress.solution-webs.com/api';
+  static String base = provincias.first.base;
+  static Provincia provincia = provincias.first;
   // El proxy PHP no soporta WebSockets: usamos sondeo HTTP.
   static const usarSocket = false;
   static String? token;
   static io.Socket? socket;
+
+  static Future<void> cargarProvincia() async {
+    final id = (await SharedPreferences.getInstance()).getString('provincia_ch');
+    provincia = provincias.firstWhere((p) => p.id == id, orElse: () => provincias.first);
+    base = provincia.base;
+  }
+
+  static Future<void> elegirProvincia(Provincia p) async {
+    provincia = p;
+    base = p.base;
+    (await SharedPreferences.getInstance()).setString('provincia_ch', p.id);
+  }
 
   static Future<void> cargarToken() async {
     token = (await SharedPreferences.getInstance()).getString('token_ch');
