@@ -2,7 +2,14 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<base href="/api/">
+<script>
+  // El panel se sirve a través del proxy /api/ (Habana) o /api-holguin/ (Holguín).
+  // Se detecta el prefijo para que los fetch relativos apunten al backend correcto.
+  var _m = location.pathname.match(/^\/(api\/|api-[a-z]+\/)/);
+  var _base = document.createElement('base');
+  _base.href = _m ? ('/' + _m[1]) : '/api/';
+  document.head.appendChild(_base);
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TaxiXpress Admin</title>
 <link rel="icon" type="image/png" href="/assets/favicon.png">
