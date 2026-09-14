@@ -75,6 +75,23 @@ class ApiChofer {
     return Map<String, dynamic>.from(json.decode(r.body));
   }
 
+  // Verificación de teléfono por SMS (OTP)
+  static Future<void> enviarOtp(String telefono) async {
+    final r = await http.post(Uri.parse('$base/otp/enviar'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({'telefono': telefono}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw (j['error'] ?? 'no se pudo enviar el SMS');
+  }
+
+  static Future<void> verificarOtp(String telefono, String codigo) async {
+    final r = await http.post(Uri.parse('$base/otp/verificar'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({'telefono': telefono, 'codigo': codigo}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw (j['error'] ?? 'código incorrecto');
+  }
+
   static Future<Map<String, dynamic>> version(String app) async {
     final r = await http.get(Uri.parse('$base/version/$app'));
     if (r.statusCode != 200) throw 'sin version';
@@ -84,6 +101,19 @@ class ApiChofer {
   static Future<List> buscando() async {    final r = await http.get(Uri.parse('$base/trips/buscando'), headers: headers());
     if (r.statusCode != 200) throw json.decode(r.body)['error'] ?? 'error';
     return json.decode(r.body) as List;
+  }
+
+  static Future<void> setOnline(bool on) async {
+    try {
+      await http.post(Uri.parse('$base/driver/online'),
+          headers: headers(), body: json.encode({'online': on}));
+    } catch (_) {}
+  }
+
+  // Elimina la propia cuenta y sus datos (requisito de Google Play).
+  static Future<void> eliminarCuenta() async {
+    final r = await http.post(Uri.parse('$base/cuenta/eliminar'), headers: headers());
+    if (r.statusCode != 200) throw 'no se pudo eliminar la cuenta';
   }
 
   static Future<Map<String, dynamic>> aceptar(int id) async {
@@ -125,9 +155,17 @@ class ApiChofer {
   }
 
   // ---- Ayuda en la vía ----
-  static Future<void> pedirAyuda() async {
-    final r = await http.post(Uri.parse('$base/driver/ayuda'), headers: headers());
+  static Future<void> pedirAyuda({String tipo = 'ayuda', String subtipo = ''}) async {
+    final r = await http.post(Uri.parse('$base/driver/ayuda'),
+        headers: headers(), body: json.encode({'tipo': tipo, 'subtipo': subtipo}));
     if (r.statusCode != 200) throw 'no se pudo pedir ayuda';
+  }
+
+  static Future<void> ayudaVoy(int id) async {
+    try {
+      await http.post(Uri.parse('$base/driver/ayuda/voy'),
+          headers: headers(), body: json.encode({'id': id}));
+    } catch (_) {}
   }
 
   static Future<void> cerrarAyuda() async {
@@ -219,10 +257,11 @@ class ApiChofer {
   }
 
   // Reporta la posición del chofer (para el mapa del cliente)
-  static Future<void> enviarPos(double lat, double lng) async {
+  static Future<void> enviarPos(double lat, double lng, {double? heading}) async {
     try {
       await http.post(Uri.parse('$base/driver/pos'),
-          headers: headers(), body: json.encode({'lat': lat, 'lng': lng}));
+          headers: headers(),
+          body: json.encode({'lat': lat, 'lng': lng, if (heading != null) 'heading': heading}));
     } catch (_) {}
   }
 }

@@ -30,4 +30,13 @@ class Sistema {
   static Future<bool> getAvisosAyuda() async {
     try { return (await _canal.invokeMethod('getAvisosAyuda')) == true; } catch (_) { return true; }
   }
+
+  /// Chofer conectado (recibiendo viajes) o desconectado.
+  static Future<void> setOnline(bool on) async {
+    try { await _canal.invokeMethod('setOnline', {'on': on}); } catch (_) {}
+  }
+
+  static Future<bool> getOnline() async {
+    try { return (await _canal.invokeMethod('getOnline')) == true; } catch (_) { return true; }
+  }
 }

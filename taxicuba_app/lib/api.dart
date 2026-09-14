@@ -25,6 +25,12 @@ class Api {
     (await SharedPreferences.getInstance()).remove('token');
   }
 
+  // Elimina la propia cuenta y sus datos (requisito de Google Play).
+  static Future<void> eliminarCuenta() async {
+    final r = await http.post(Uri.parse('$base/cuenta/eliminar'), headers: headers());
+    if (r.statusCode != 200) throw 'no se pudo eliminar la cuenta';
+  }
+
   static Map<String, String> headers() =>
       {'Content-Type': 'application/json', if (token != null) 'Authorization': 'Bearer $token'};
 
@@ -60,12 +66,16 @@ class Api {
       {required double oLat, required double oLng, required double dLat,
       required double dLng, required double km, required double precio,
       String vehiculo = 'auto', String pago = 'efectivo',
-      String oDireccion = '', String dDireccion = ''}) async {
+      String oDireccion = '', String dDireccion = '',
+      int pasajeros = 1, bool mascotas = false, bool equipaje = false,
+      List<Map<String, dynamic>> paradas = const []}) async {
     final r = await http.post(Uri.parse('$base/trips'),
         headers: headers(),
         body: json.encode({'oLat': oLat, 'oLng': oLng, 'dLat': dLat, 'dLng': dLng,
           'km': km, 'precio': precio, 'vehiculo': vehiculo, 'pago': pago,
-          'oDireccion': oDireccion, 'dDireccion': dDireccion}));
+          'oDireccion': oDireccion, 'dDireccion': dDireccion,
+          'pasajeros': pasajeros, 'mascotas': mascotas, 'equipaje': equipaje,
+          'paradas': paradas}));
     final j = json.decode(r.body);
     if (r.statusCode != 200) throw j['error'] ?? 'error viaje';
     return j;

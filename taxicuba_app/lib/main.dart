@@ -2,15 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'gps.dart';
 import 'lugares.dart';
 import 'telefono.dart';
 import 'splash.dart';
+import 'sistema.dart';
 
 // Identidad TaxiXpress — "Tu viaje, más cerca"
 class CM {
@@ -121,6 +124,8 @@ class _PuertaState extends State<Puerta> {
 class TripStore extends ChangeNotifier {
   LatLng? origen;
   LatLng? destino;
+  List<LatLng> paradas = [];      // paradas intermedias
+  List<String> paradasTxt = [];
   List<LatLng> ruta = [];
   double km = 0;
   double min = 0;
@@ -129,6 +134,9 @@ class TripStore extends ChangeNotifier {
   List<Map<String, dynamic>> tipos = []; // tipos de vehículo (moto, triciclo, auto, confort)
   String tipoSel = 'auto';
   String pago = 'efectivo'; // efectivo | transferencia
+  int pasajeros = 1;        // 1..4
+  bool mascotas = false;
+  bool equipaje = false;
   String estado = 'idle'; // idle, buscando, ofrecido, aceptado, terminado
   String choferNombre = '';
   String choferId = '';
@@ -156,7 +164,12 @@ class TripStore extends ChangeNotifier {
     return (t['base'] as num).toDouble() + km * (t['km'] as num).toDouble();
   }
 
-  double get total => precioDe(tipoSel);
+  // Pago en transferencia: se suma un 10% de recargo.
+  double get _recargoTransferencia => pago == 'transferencia' ? 1.10 : 1.0;
+
+  double precioFinalDe(String id) => precioDe(id) * _recargoTransferencia;
+
+  double get total => precioFinalDe(tipoSel);
 
   void update() => notifyListeners();
 }
@@ -186,10 +199,11 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   String modoTap = 'destino'; // el mapa siempre marca destino; el origen es tu GPS
-  final mapCtrl = MapController();
-  final mapCtrlVivo = MapController();
-  final mapCtrlAjuste = MapController();
-  CameraFit? _cameraVivo;
+  bool esperandoParada = false; // el próximo toque en el mapa coloca una parada
+  ml.MapLibreMapController? _mlCtrl; // controlador del mapa MapLibre
+  ml.MapLibreMapController? _mlCtrlVivo; // mapa del viaje en vivo
+  ml.MapLibreMapController? _mlCtrlAjuste; // mapa de ajustar origen
+  Timer? _tapTimer; // para distinguir un toque normal de un doble toque
   bool calculando = false;
   bool ajustandoOrigen = false;
   int tab = 0;
@@ -200,11 +214,34 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
-    store.addListener(() => setState(() {}));
+    store.addListener(() { setState(() {}); _redibujarMapa(); _redibujarVivo(); });
     _cargarDrivers();
-    _origenAutomatico();
+    _disclosureUbicacion();
     cargarTarifas();
-    timerDrivers = Timer.periodic(const Duration(seconds: 10), (_) => _cargarDrivers());
+    timerDrivers = Timer.periodic(const Duration(seconds: 5), (_) => _cargarDrivers());
+  }
+
+  // Aviso de uso de ubicación (una sola vez, antes del permiso del sistema).
+  Future<void> _disclosureUbicacion() async {
+    bool visto = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      visto = prefs.getBool('disclosure_ubicacion') == true;
+      await prefs.setBool('disclosure_ubicacion', true);
+    } catch (_) {}
+    if (!mounted) { return; }
+    if (!visto) {
+      await showDialog(context: context, builder: (_) => AlertDialog(
+        title: const Text('Uso de tu ubicación'),
+        content: const Text('TaxiXpress usa tu ubicación para mostrarte en el mapa, calcular tu viaje y encontrar choferes cerca. Puedes desactivar el permiso cuando quieras en los ajustes del teléfono.'),
+        actions: [
+          TextButton(
+            onPressed: () => Sistema.abrirUrl('https://taxixpress.solution-webs.com/privacidad.html'),
+            child: const Text('Política de privacidad')),
+          ElevatedButton(onPressed: () => Navigator.pop(context), child: const Text('Entendido')),
+        ]));
+    }
+    _origenAutomatico();
   }
 
   @override
@@ -219,7 +256,7 @@ class _HomeState extends State<Home> {
     try {
       final p = await Gps.posicion();
       store.origen = p;
-      mapCtrl.move(p, 15);
+      _moverMapa(p, 15);
       store.origenTxt = await Lugares.nombreDe(p);
       store.mensaje = 'Origen detectado. Elige tu destino.';
       store.update();
@@ -239,9 +276,11 @@ class _HomeState extends State<Home> {
           'id': m['id'],
           'categoria': (m['categoria'] ?? 'auto').toString(),
           'pos': LatLng((m['lat'] as num).toDouble(), (m['lng'] as num).toDouble()),
+          'bearing': (m['bearing'] as num?)?.toDouble() ?? -1,
         };
       }).toList();
       if (mounted) setState(() => choferesCercanos = nuevos);
+      _redibujarMapa();
     } catch (_) {}
   }
 
@@ -257,35 +296,39 @@ class _HomeState extends State<Home> {
   Future<void> trazarRuta() async {
     final o = store.origen, d = store.destino;
     if (o == null || d == null) return;
+    final puntos = <LatLng>[o, ...store.paradas, d];
     setState(() => calculando = true);
     try {
+      final coords = puntos.map((p) => '${p.longitude},${p.latitude}').join(';');
       final url = Uri.parse(
-          'https://router.project-osrm.org/route/v1/driving/${o.longitude},${o.latitude};${d.longitude},${d.latitude}?overview=full&geometries=geojson');
+          'https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson');
       final resp = await http.get(url).timeout(const Duration(seconds: 12));
       final j = json.decode(resp.body);
       if (j['code'] == 'Ok' && (j['routes'] as List).isNotEmpty) {
         final r = j['routes'][0];
         store.km = (r['distance'] as num) / 1000.0;
         store.min = (r['duration'] as num) / 60.0;
-        final coords = (r['geometry']['coordinates'] as List);
-        store.ruta = coords.map<LatLng>((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble())).toList();
+        final c2 = (r['geometry']['coordinates'] as List);
+        store.ruta = c2.map<LatLng>((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble())).toList();
         store.mensaje = 'Ruta por calles OK: ${store.km.toStringAsFixed(2)} km';
       } else {
         throw 'sin ruta';
       }
     } catch (e) {
-      // Fallback: línea recta + factor 1.3 para que SIEMPRE muestre algo en Cuba
-      final recto = _haversine(o, d);
+      // Fallback: suma recta + factor 1.3 para que SIEMPRE muestre algo en Cuba
+      double recto = 0;
+      for (var i = 0; i < puntos.length - 1; i++) {
+        recto += _haversine(puntos[i], puntos[i + 1]);
+      }
       store.km = recto * 1.3;
       store.min = store.km / 30 * 60; // 30 km/h promedio Habana
-      store.ruta = [o, d];
+      store.ruta = puntos;
       store.mensaje = 'Sin ruta por calles (internet/OSM). Estimado recto: ${store.km.toStringAsFixed(2)} km';
     }
     store.update();
     setState(() => calculando = false);
     if (store.ruta.isNotEmpty) {
-      mapCtrl.fitCamera(CameraFit.bounds(
-          bounds: LatLngBounds.fromPoints(store.ruta), padding: const EdgeInsets.all(40)));
+      _encuadrarRuta(store.ruta);
     }
   }
 
@@ -294,7 +337,7 @@ class _HomeState extends State<Home> {
       snack('Buscando GPS...');
       final p = await Gps.posicion();
       store.origen = p;
-      mapCtrl.move(p, 15);
+      _moverMapa(p, 15);
       store.origenTxt = await Lugares.nombreDe(p);
       store.mensaje = 'Origen = tu GPS. Ahora marca destino.';
       store.update();
@@ -304,18 +347,25 @@ class _HomeState extends State<Home> {
     }
   }
 
+  /// Centra el mapa en la ubicación actual (sin cambiar el origen).
+  Future<void> centrarMiUbicacion() async {
+    try {
+      final p = await Gps.posicion();
+      _moverMapa(p, 16);
+    } catch (_) {
+      snack('No se pudo obtener tu ubicación.');
+    }
+  }
+
   // ---- Ajustar el punto de origen en el mapa (alfiler fijo al centro) ----
   void abrirAjusteOrigen() {
     setState(() => ajustandoOrigen = true);
-    final centro = store.origen ?? const LatLng(23.1136, -82.3666);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      try { mapCtrlAjuste.move(centro, 17); } catch (_) {}
-    });
   }
 
   Future<void> confirmarOrigenAjustado() async {
     LatLng centro = store.origen ?? const LatLng(23.1136, -82.3666);
-    try { centro = mapCtrlAjuste.camera.center; } catch (_) {}
+    final t = _mlCtrlAjuste?.cameraPosition?.target;
+    if (t != null) centro = LatLng(t.latitude, t.longitude);
     store.origen = centro;
     store.origenTxt = 'Buscando nombre...';
     setState(() => ajustandoOrigen = false);
@@ -327,10 +377,38 @@ class _HomeState extends State<Home> {
     if (store.destino != null) trazarRuta();
   }
 
-  void onMapTap(LatLng p) async {
+  void onMapTap(LatLng p) {
+    // Distingue un toque normal de un doble toque (que es para hacer zoom).
+    if (_tapTimer != null && _tapTimer!.isActive) {
+      _tapTimer!.cancel();
+      _tapTimer = null;
+      return;
+    }
+    _tapTimer = Timer(const Duration(milliseconds: 320), () {
+      _tapTimer = null;
+      _aplicarTap(p);
+    });
+  }
+
+  void _aplicarTap(LatLng p) async {
     // Tocar el mapa = elegir destino (el origen siempre es tu GPS)
     if (store.origen == null) {
       snack('Espera el GPS o tócalo arriba para fijar tu origen.');
+      return;
+    }
+    // Si estamos esperando una parada, este toque la coloca.
+    if (esperandoParada) {
+      setState(() {
+        esperandoParada = false;
+        store.paradas.add(p);
+        store.paradasTxt.add('Buscando nombre...');
+      });
+      store.update();
+      final nombre = await Lugares.nombreDe(p);
+      final i = store.paradas.length - 1;
+      if (i >= 0 && i < store.paradasTxt.length) { store.paradasTxt[i] = nombre; store.update(); }
+      if (store.destino != null) trazarRuta();
+      snack('Parada agregada.');
       return;
     }
     setState(() {
@@ -359,7 +437,13 @@ class _HomeState extends State<Home> {
         dLat: store.destino!.latitude, dLng: store.destino!.longitude,
         km: store.km, precio: store.total,
         vehiculo: store.tipoSel, pago: store.pago,
-        oDireccion: store.origenTxt, dDireccion: store.destinoTxt);
+        oDireccion: store.origenTxt, dDireccion: store.destinoTxt,
+        pasajeros: store.pasajeros, mascotas: store.mascotas, equipaje: store.equipaje,
+        paradas: List.generate(store.paradas.length, (i) => {
+          'lat': store.paradas[i].latitude,
+          'lng': store.paradas[i].longitude,
+          'direccion': store.paradasTxt[i],
+        }));
       final int tripId = (trip['id'] as num).toInt();
       store.tripId = tripId;
       store.mensaje = '📡 Viaje #$tripId enviado a choferes. Esperando...';
@@ -491,7 +575,6 @@ class _HomeState extends State<Home> {
 
   void limpiar() {
     timerChequeo?.cancel();
-    _cameraVivo = null;
     store.destino = null; store.destinoTxt = ''; store.ruta = [];
     store.posTaxi = null; // Reset taxi position when cleaning/starting new
     store.km = 0; store.estado = 'idle'; store.choferNombre = '';
@@ -603,45 +686,109 @@ class _HomeState extends State<Home> {
   }
 
   Widget _mapa() {
-    return FlutterMap(
+    final o = store.origen ?? const LatLng(23.1136, -82.3666);
+    return ml.MapLibreMap(
       key: const ValueKey('mapa-busqueda'),
-      mapController: mapCtrl,
-      options: MapOptions(
-        initialCenter: store.origen ?? const LatLng(23.1136, -82.3666),
-        initialZoom: 13,
-        onTap: (_, p) => onMapTap(p),
-      ),
-      children: [
-        TileLayer(
-          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-          userAgentPackageName: 'com.solution_webs.taxixpress',
-        ),
-        if (store.ruta.length >= 2)
-          PolylineLayer(polylines: [Polyline(points: store.ruta, strokeWidth: 5, color: Colors.blue)]),
-        MarkerLayer(markers: [
-          if (store.origen != null)
-            Marker(point: store.origen!, width: 50, height: 50,
-              child: const Icon(Icons.location_on, color: Colors.green, size: 42)),
-          if (store.destino != null)
-            Marker(point: store.destino!, width: 50, height: 50,
-              child: const Icon(Icons.flag, color: Colors.red, size: 38)),
-          if (store.posTaxi != null)
-            Marker(point: store.posTaxi!, width: 50, height: 50,
-              child: const Icon(Icons.local_taxi, color: Colors.green, size: 40)),
-          ...choferesCercanos.map((c) => Marker(
-              point: c['pos'], width: 42, height: 42,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: Colors.white, shape: BoxShape.circle,
-                  boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 4)],
-                  border: Border.all(color: CM.gold, width: 2)),
-                padding: const EdgeInsets.all(3),
-                child: Image.asset(_assetVehiculo(c['categoria']?.toString() ?? 'auto'),
-                    fit: BoxFit.contain),
-              ))),
-        ]),
-      ],
+      styleString: 'https://tiles.openfreemap.org/styles/liberty',
+      initialCameraPosition: ml.CameraPosition(
+        target: ml.LatLng(o.latitude, o.longitude), zoom: 13),
+      cameraTargetBounds: ml.CameraTargetBounds(ml.LatLngBounds(
+        southwest: const ml.LatLng(19.60, -85.10), northeast: const ml.LatLng(23.50, -73.85))),
+      minMaxZoomPreference: const ml.MinMaxZoomPreference(3, 20),
+      logoEnabled: false,
+      attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
+      onMapCreated: (c) => _mlCtrl = c,
+      onStyleLoadedCallback: _estiloListo,
+      onMapClick: (point, latlng) => onMapTap(LatLng(latlng.latitude, latlng.longitude)),
     );
+  }
+
+  Future<void> _cargarImagenes(ml.MapLibreMapController? c) async {
+    if (c == null) return;
+    for (final id in ['moto', 'triciclo', 'auto', 'confort']) {
+      try {
+        final data = await rootBundle.load('assets/veh_$id.png');
+        await c.addImage('veh_$id', data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _estiloListo() async {
+    await _cargarImagenes(_mlCtrl);
+    await _redibujarMapa();
+  }
+
+  Future<void> _redibujarMapa() async {
+    final c = _mlCtrl;
+    if (c == null) return;
+    try {
+      await c.clearLines();
+      await c.clearCircles();
+      await c.clearSymbols();
+    } catch (_) { return; }
+    try {
+      if (store.ruta.length >= 2) {
+        await c.addLine(ml.LineOptions(
+            geometry: store.ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
+            lineColor: '#1565C0', lineWidth: 4));
+      }
+      if (store.origen != null) {
+        await c.addCircle(ml.CircleOptions(
+            geometry: ml.LatLng(store.origen!.latitude, store.origen!.longitude),
+            circleRadius: 9, circleColor: '#2E7D32',
+            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      }
+      if (store.destino != null) {
+        await c.addCircle(ml.CircleOptions(
+            geometry: ml.LatLng(store.destino!.latitude, store.destino!.longitude),
+            circleRadius: 9, circleColor: '#D32F2F',
+            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      }
+      for (final p in store.paradas) {
+        await c.addCircle(ml.CircleOptions(
+            geometry: ml.LatLng(p.latitude, p.longitude),
+            circleRadius: 8, circleColor: '#F57C00',
+            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      }
+      if (store.posTaxi != null) {
+        await c.addSymbol(ml.SymbolOptions(
+            geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
+            iconImage: 'veh_auto', iconSize: 0.8));
+      }
+      for (final ch in choferesCercanos) {
+        final pos = ch['pos'];
+        if (pos is LatLng) {
+          final cat = ch['categoria']?.toString() ?? 'auto';
+          final br = (ch['bearing'] as num?)?.toDouble() ?? -1;
+          try {
+            await c.addSymbol(ml.SymbolOptions(
+                geometry: ml.LatLng(pos.latitude, pos.longitude),
+                iconImage: 'veh_$cat', iconSize: 0.7,
+                iconRotate: br >= 0 ? br : 0));
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  ml.LatLngBounds _boundsDe(List<LatLng> pts) {
+    double s = pts.first.latitude, n = pts.first.latitude;
+    double w = pts.first.longitude, e = pts.first.longitude;
+    for (final p in pts) {
+      s = min(s, p.latitude); n = max(n, p.latitude);
+      w = min(w, p.longitude); e = max(e, p.longitude);
+    }
+    return ml.LatLngBounds(southwest: ml.LatLng(s, w), northeast: ml.LatLng(n, e));
+  }
+
+  void _moverMapa(LatLng p, double z) {
+    _mlCtrl?.animateCamera(ml.CameraUpdate.newLatLngZoom(ml.LatLng(p.latitude, p.longitude), z));
+  }
+
+  void _encuadrarRuta(List<LatLng> pts) {
+    if (pts.isEmpty) return;
+    _mlCtrl?.animateCamera(ml.CameraUpdate.newLatLngBounds(_boundsDe(pts),
+        left: 40, right: 40, top: 40, bottom: 40));
   }
 
   Widget _vistaCliente() {
@@ -655,7 +802,16 @@ class _HomeState extends State<Home> {
     final hayDestino = store.destino != null && store.destinoTxt.isNotEmpty;
     final puedePedir = hayDestino && store.km > 0 && (store.estado == 'idle');
     return Column(children: [
-      Expanded(flex: 5, child: _mapa()),
+      Expanded(flex: 5, child: Stack(children: [
+        Positioned.fill(child: _mapa()),
+        Positioned(right: 12, bottom: 12,
+          child: FloatingActionButton(
+            heroTag: 'centrar-cliente',
+            tooltip: 'Centrar mi ubicación',
+            backgroundColor: Colors.white,
+            onPressed: centrarMiUbicacion,
+            child: const Icon(Icons.my_location, color: CM.navy))),
+      ])),
       Expanded(
         flex: 5,
         child: Container(
@@ -707,6 +863,40 @@ class _HomeState extends State<Home> {
                 else
                   const Icon(Icons.search, color: CM.navy),
               ])),
+              // Paradas intermedias
+              ...store.paradas.asMap().entries.map((e) => Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(children: [
+                  Container(width: 22, height: 22,
+                    decoration: const BoxDecoration(color: Colors.orange, shape: BoxShape.circle),
+                    child: Center(child: Text('${e.key + 1}',
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)))),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(store.paradasTxt[e.key].isEmpty ? 'Parada ${e.key + 1}' : store.paradasTxt[e.key],
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14, color: CM.navy))),
+                  IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => quitarParada(e.key)),
+                ]))),
+              Align(alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: agregarParada,
+                  icon: const Icon(Icons.add_location_alt, size: 18, color: CM.navy),
+                  label: const Text('Añadir parada',
+                      style: TextStyle(color: CM.navy, fontWeight: FontWeight.bold)))),
+              if (esperandoParada)
+                Container(
+                  margin: const EdgeInsets.only(top: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(color: CM.gold.withOpacity(0.3),
+                      borderRadius: BorderRadius.circular(12), border: Border.all(color: CM.gold)),
+                  child: Row(children: [
+                    const Icon(Icons.touch_app, color: CM.navy, size: 18),
+                    const SizedBox(width: 8),
+                    const Expanded(child: Text('Toca en el mapa dónde quieres la parada',
+                        style: TextStyle(color: CM.navy, fontWeight: FontWeight.bold, fontSize: 13))),
+                    TextButton(onPressed: () => setState(() => esperandoParada = false),
+                        child: const Text('Cancelar')),
+                  ])),
               // Resumen del viaje (solo con destino válido)
               if (hayDestino && store.km > 0) ...[
                 const SizedBox(height: 10),
@@ -749,7 +939,7 @@ class _HomeState extends State<Home> {
                               const SizedBox(height: 4),
                               Text(t['nombre'].toString(),
                                   style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy, fontSize: 12)),
-                              Text('${store.precioDe(id).toStringAsFixed(0)} CUP',
+                              Text('${store.precioFinalDe(id).toStringAsFixed(0)} CUP',
                                   style: const TextStyle(color: Colors.grey, fontSize: 11)),
                             ]),
                           ),
@@ -759,6 +949,46 @@ class _HomeState extends State<Home> {
                   ),
                   const SizedBox(height: 14),
                 ],
+                // Detalles del viaje
+                const Text('Detalles del viaje',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(16)),
+                  child: Column(children: [
+                    Row(children: [
+                      const Icon(Icons.people_alt, color: CM.navy, size: 18),
+                      const SizedBox(width: 6),
+                      const Text('Pasajeros', style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+                      const Spacer(),
+                      ...[1, 2, 3, 4].map((n) {
+                        final sel = store.pasajeros == n;
+                        return GestureDetector(
+                          onTap: () { store.pasajeros = n; store.update(); },
+                          child: AnimatedContainer(duration: const Duration(milliseconds: 150),
+                            width: 38, height: 38, margin: const EdgeInsets.only(left: 6),
+                            decoration: BoxDecoration(shape: BoxShape.circle,
+                              color: sel ? CM.navy : Colors.white,
+                              border: Border.all(color: sel ? CM.navy : Colors.grey.shade300),
+                              boxShadow: sel ? [BoxShadow(color: CM.navy.withOpacity(0.25), blurRadius: 6)] : []),
+                            child: Center(child: Text(n == 4 ? '4+' : '$n',
+                              style: TextStyle(color: sel ? Colors.white : CM.navy,
+                                fontWeight: FontWeight.bold, fontSize: 15))),
+                          ));
+                      }),
+                    ]),
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      Expanded(child: _tileDetalle('🐾', 'Mascotas', store.mascotas,
+                          () { store.mascotas = !store.mascotas; store.update(); })),
+                      const SizedBox(width: 8),
+                      Expanded(child: _tileDetalle('🧳', 'Equipaje', store.equipaje,
+                          () { store.equipaje = !store.equipaje; store.update(); })),
+                    ]),
+                  ]),
+                ),
+                const SizedBox(height: 14),
                 // Forma de pago
                 const Text('Forma de pago',
                     style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
@@ -768,6 +998,10 @@ class _HomeState extends State<Home> {
                   const SizedBox(width: 8),
                   _chipPago('transferencia', '📲 Transferencia'),
                 ]),
+                if (store.pago == 'transferencia')
+                  Padding(padding: const EdgeInsets.only(top: 6),
+                    child: Text('El pago en transferencia tiene un recargo del 10%.',
+                        style: TextStyle(color: Colors.orange.shade800, fontSize: 12, fontWeight: FontWeight.w600))),
                 const SizedBox(height: 14),
                 SizedBox(width: double.infinity,
                   child: ElevatedButton(
@@ -815,6 +1049,25 @@ class _HomeState extends State<Home> {
     ]);
   }
 
+  Widget _tileDetalle(String emoji, String label, bool sel, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+        decoration: BoxDecoration(
+          color: sel ? CM.gold.withOpacity(0.28) : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: sel ? CM.gold : Colors.grey.shade300, width: sel ? 2 : 1)),
+        child: Row(children: [
+          Text(emoji, style: const TextStyle(fontSize: 20)),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label, style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy))),
+          Icon(sel ? Icons.check_circle : Icons.radio_button_unchecked,
+              color: sel ? Colors.green : Colors.grey.shade400, size: 20),
+        ])),
+    );
+  }
+
   String _assetVehiculo(String id) {
     switch (id) {
       case 'moto': return 'assets/veh_moto.png';
@@ -846,17 +1099,20 @@ class _HomeState extends State<Home> {
   // Vista para ajustar el punto de origen arrastrando un alfiler
   Widget _vistaAjusteOrigen() {
     return Stack(children: [
-      Positioned.fill(child: FlutterMap(
+      Positioned.fill(child: ml.MapLibreMap(
         key: const ValueKey('mapa-ajuste'),
-        mapController: mapCtrlAjuste,
-        options: MapOptions(
-          initialCenter: store.origen ?? const LatLng(23.1136, -82.3666),
-          initialZoom: 17,
-        ),
-        children: [
-          TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'com.solution_webs.taxixpress'),
-        ],
+        styleString: 'https://tiles.openfreemap.org/styles/liberty',
+        initialCameraPosition: ml.CameraPosition(
+          target: ml.LatLng((store.origen ?? const LatLng(23.1136, -82.3666)).latitude,
+                            (store.origen ?? const LatLng(23.1136, -82.3666)).longitude),
+          zoom: 17),
+        cameraTargetBounds: ml.CameraTargetBounds(ml.LatLngBounds(
+          southwest: const ml.LatLng(19.60, -85.10), northeast: const ml.LatLng(23.50, -73.85))),
+        minMaxZoomPreference: const ml.MinMaxZoomPreference(3, 20),
+        logoEnabled: false,
+        attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
+        trackCameraPosition: true,
+        onMapCreated: (c) => _mlCtrlAjuste = c,
       )),
       // Alfiler 📍 fijo en el centro: la punta marca el punto
       Center(child: Transform.translate(
@@ -868,11 +1124,13 @@ class _HomeState extends State<Home> {
       Positioned(right: 14, bottom: 118,
         child: Column(children: [
           _botonZoom(Icons.add, () {
-            try { mapCtrlAjuste.move(mapCtrlAjuste.camera.center, mapCtrlAjuste.camera.zoom + 1); } catch (_) {}
+            final c = _mlCtrlAjuste; final p = c?.cameraPosition;
+            if (c != null && p != null) c.animateCamera(ml.CameraUpdate.newLatLngZoom(p.target, p.zoom + 1));
           }),
           const SizedBox(height: 8),
           _botonZoom(Icons.remove, () {
-            try { mapCtrlAjuste.move(mapCtrlAjuste.camera.center, mapCtrlAjuste.camera.zoom - 1); } catch (_) {}
+            final c = _mlCtrlAjuste; final p = c?.cameraPosition;
+            if (c != null && p != null) c.animateCamera(ml.CameraUpdate.newLatLngZoom(p.target, p.zoom - 1));
           }),
         ])),
       Positioned(left: 16, right: 16, top: 16,
@@ -910,55 +1168,79 @@ class _HomeState extends State<Home> {
 
   // Mapa en vivo del viaje (cliente)
   Widget _mapaEnVivo() {
-    // Construir lista de puntos: [chofer, origen, destino]
-    final puntos = <LatLng>[];
-    if (store.posTaxi != null) puntos.add(store.posTaxi!);
-    if (store.origen != null) puntos.add(store.origen!);
-    if (store.destino != null) puntos.add(store.destino!);
-    // Encuadre inicial estable (se calcula una sola vez por viaje)
-    if (_cameraVivo == null && puntos.length >= 2) {
-      _cameraVivo = CameraFit.bounds(
-        bounds: LatLngBounds.fromPoints(puntos),
-        padding: const EdgeInsets.all(60),
-      );
-    }
-
+    final target = store.posTaxi ?? store.origen ?? const LatLng(23.1136, -82.3666);
     return Stack(children: [
       Positioned.fill(
-        child: FlutterMap(
+        child: ml.MapLibreMap(
           key: const ValueKey('mapa-vivo'),
-          mapController: mapCtrlVivo,
-          options: _cameraVivo != null
-              ? MapOptions(initialCameraFit: _cameraVivo)
-              : MapOptions(
-                  initialCenter: store.posTaxi ?? store.origen ?? const LatLng(23.1136, -82.3666),
-                  initialZoom: 14,
-                ),
-          children: [
-            TileLayer(
-              urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-              userAgentPackageName: 'com.solution_webs.taxixpress',
-            ),
-            if (store.ruta.isNotEmpty)
-              PolylineLayer(polylines: [Polyline(points: store.ruta, strokeWidth: 5, color: Colors.blue)]),
-            MarkerLayer(markers: [
-              if (store.posTaxi != null)
-                Marker(point: store.posTaxi!, width: 50, height: 50,
-                  child: const Icon(Icons.directions_car, color: CM.navy, size: 40)),
-              if (store.origen != null)
-                Marker(point: store.origen!, width: 40, height: 40,
-                  child: const Icon(Icons.person_pin_circle, color: Colors.blue, size: 36)),
-              if (store.destino != null)
-                Marker(point: store.destino!, width: 40, height: 40,
-                  child: const Icon(Icons.flag, color: Colors.red, size: 32)),
-            ]),
-          ],
+          styleString: 'https://tiles.openfreemap.org/styles/liberty',
+          initialCameraPosition: ml.CameraPosition(
+            target: ml.LatLng(target.latitude, target.longitude), zoom: 14),
+          cameraTargetBounds: ml.CameraTargetBounds(ml.LatLngBounds(
+            southwest: const ml.LatLng(19.60, -85.10), northeast: const ml.LatLng(23.50, -73.85))),
+          minMaxZoomPreference: const ml.MinMaxZoomPreference(3, 20),
+          logoEnabled: false,
+          attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
+          onMapCreated: (c) => _mlCtrlVivo = c,
+          onStyleLoadedCallback: _estiloListoVivo,
         ),
       ),
       // Tarjeta de detalles
       Positioned(left: 12, right: 12, bottom: 30,
         child: _tarjetaViajeDetalles()),
     ]);
+  }
+
+  Future<void> _estiloListoVivo() async {
+    await _cargarImagenes(_mlCtrlVivo);
+    await _redibujarVivo();
+    _encuadrarVivo();
+  }
+
+  Future<void> _redibujarVivo() async {
+    final c = _mlCtrlVivo;
+    if (c == null) return;
+    try {
+      await c.clearLines();
+      await c.clearCircles();
+      await c.clearSymbols();
+    } catch (_) { return; }
+    try {
+      if (store.ruta.length >= 2) {
+        await c.addLine(ml.LineOptions(
+            geometry: store.ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
+            lineColor: '#1565C0', lineWidth: 4));
+      }
+      if (store.posTaxi != null) {
+        await c.addSymbol(ml.SymbolOptions(
+            geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
+            iconImage: 'veh_auto', iconSize: 0.8));
+      }
+      if (store.origen != null) {
+        await c.addCircle(ml.CircleOptions(
+            geometry: ml.LatLng(store.origen!.latitude, store.origen!.longitude),
+            circleRadius: 9, circleColor: '#2E7D32',
+            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      }
+      if (store.destino != null) {
+        await c.addCircle(ml.CircleOptions(
+            geometry: ml.LatLng(store.destino!.latitude, store.destino!.longitude),
+            circleRadius: 9, circleColor: '#D32F2F',
+            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      }
+    } catch (_) {}
+  }
+
+  void _encuadrarVivo() {
+    final c = _mlCtrlVivo;
+    if (c == null) return;
+    final pts = <LatLng>[];
+    if (store.posTaxi != null) pts.add(store.posTaxi!);
+    if (store.origen != null) pts.add(store.origen!);
+    if (store.destino != null) pts.add(store.destino!);
+    if (pts.length < 2) return;
+    c.animateCamera(ml.CameraUpdate.newLatLngBounds(_boundsDe(pts),
+        left: 60, right: 60, top: 60, bottom: 230));
   }
 
   Widget _tarjetaViajeDetalles() {
@@ -1026,8 +1308,54 @@ class _HomeState extends State<Home> {
     store.destinoTxt = (res['nombre'] ?? '').toString();
     store.mensaje = 'Calculando ruta...';
     store.update();
-    mapCtrl.move(store.destino!, 15);
+    _moverMapa(store.destino!, 15);
     trazarRuta();
+  }
+
+  /// Añade una parada intermedia: buscar dirección o tocar el mapa.
+  Future<void> agregarParada() async {
+    final opcion = await showModalBottomSheet<String>(context: context, builder: (_) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Padding(padding: EdgeInsets.all(14),
+            child: Text('Añadir parada', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: CM.navy))),
+        ListTile(leading: const Icon(Icons.search, color: CM.navy), title: const Text('Buscar dirección'),
+            onTap: () => Navigator.pop(context, 'buscar')),
+        ListTile(leading: const Icon(Icons.my_location, color: CM.navy), title: const Text('Tocar en el mapa'),
+            onTap: () => Navigator.pop(context, 'mapa')),
+        const SizedBox(height: 8),
+      ])));
+    if (opcion == null) return;
+    if (opcion == 'mapa') {
+      setState(() => esperandoParada = true);
+      snack('Toca en el mapa dónde quieres la parada.');
+      return;
+    }
+    final res = await Navigator.of(context).push<Map<String, dynamic>>(
+        MaterialPageRoute(builder: (_) => const BuscarDestino()));
+    if (res == null) return;
+    if (res['enMapa'] == true) {
+      setState(() => esperandoParada = true);
+      snack('Toca en el mapa dónde quieres la parada.');
+      return;
+    }
+    final p = LatLng((res['lat'] as num).toDouble(), (res['lng'] as num).toDouble());
+    setState(() {
+      store.paradas.add(p);
+      store.paradasTxt.add((res['nombre'] ?? '').toString());
+    });
+    store.update();
+    if (store.destino != null) trazarRuta();
+  }
+
+  void quitarParada(int i) {
+    setState(() {
+      if (i >= 0 && i < store.paradas.length) {
+        store.paradas.removeAt(i);
+        store.paradasTxt.removeAt(i);
+      }
+    });
+    store.update();
+    if (store.destino != null) trazarRuta();
   }
 
   String _urlFoto(String? u) {
@@ -1101,6 +1429,26 @@ class _PerfilClienteState extends State<PerfilCliente> {
     if (u == null || u.isEmpty) return '';
     return u.startsWith('http') ? u : Api.base + u;
   }
+  Future<void> _eliminarMiCuenta() async {
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Eliminar mi cuenta'),
+      content: const Text('Se borrarán tu cuenta y tus datos personales. Esta acción no se puede deshacer.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(context, true), child: const Text('Eliminar')),
+      ]));
+    if (ok != true) return;
+    try {
+      await Api.eliminarCuenta();
+      await Api.borrarSesion();
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const Puerta()), (_) => false);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo eliminar: $e')));
+    }
+  }
   Future<void> cambiarFoto() async {
     final pk = ImagePicker();
     final f = await pk.pickImage(source: ImageSource.gallery, maxWidth: 800);
@@ -1143,6 +1491,15 @@ class _PerfilClienteState extends State<PerfilCliente> {
                       }
                     },
                     child: const Text('GUARDAR'))),
+                const SizedBox(height: 6),
+                TextButton.icon(
+                  onPressed: () => Sistema.abrirUrl('https://taxixpress.solution-webs.com/privacidad.html'),
+                  icon: const Icon(Icons.privacy_tip_outlined, color: CM.navy),
+                  label: const Text('Política de privacidad', style: TextStyle(color: CM.navy))),
+                TextButton.icon(
+                  onPressed: _eliminarMiCuenta,
+                  icon: const Icon(Icons.delete_forever, color: Colors.red),
+                  label: const Text('Eliminar mi cuenta', style: TextStyle(color: Colors.red))),
               ])),
     );
   }

@@ -4,7 +4,7 @@ import 'api.dart';
 import 'sistema.dart';
 
 /// Versión de esta build. Súbela junto con la del panel admin en cada release.
-const appVersion = '1.3.15';
+const appVersion = '1.3.16';
 
 const _navy = Color(0xFF0A1E3C);
 const _gold = Color(0xFFFFC107);
@@ -145,7 +145,7 @@ class _PantallaActualizarState extends State<_PantallaActualizar> {
             .where((s) => s.isNotEmpty)
             .toList() ??
         [];
-    final nombre = widget.app == 'chofer' ? 'TaxiXpress Chofer' : 'TaxiXpress';
+    final nombre = widget.app == 'chofer' ? 'TaxiXpress Conductores' : 'TaxiXpress';
     return PopScope(
       canPop: false,
       child: Scaffold(

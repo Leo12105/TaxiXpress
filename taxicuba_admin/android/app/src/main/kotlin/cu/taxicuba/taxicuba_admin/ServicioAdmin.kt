@@ -40,6 +40,8 @@ class ServicioAdmin : Service() {
     private var primera = true
     private val vistosChoferes = HashSet<String>()
     private var primeraChofer = true
+    private val vistosEmerg = HashSet<String>()
+    private var primeraEmerg = true
 
     override fun onCreate() {
         super.onCreate()
@@ -60,6 +62,7 @@ class ServicioAdmin : Service() {
         override fun run() {
             revisar()
             revisarChoferes()
+            revisarEmergencias()
             // Actualización en segundo plano (cada 10 min)
             val ahora = System.currentTimeMillis()
             val b = base
@@ -132,6 +135,40 @@ class ServicioAdmin : Service() {
                             val tel = u?.optString("telefono", "") ?: ""
                             notificarChofer(id, "🧑‍✈️ Nuevo chofer por aprobar",
                                 "$nombre · $cat · $tel")
+                        }
+                    }
+                }
+                c.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    // Avisa cuando un chofer activa una EMERGENCIA (SOS).
+    private fun revisarEmergencias() {
+        val k = clave ?: return
+        val b = base ?: return
+        exec.execute {
+            try {
+                val c = URL("$b/admin/ayuda-pend").openConnection() as HttpURLConnection
+                c.setRequestProperty("x-admin", k)
+                c.connectTimeout = 8000
+                c.readTimeout = 8000
+                if (c.responseCode == 200) {
+                    val txt = c.inputStream.bufferedReader().use { it.readText() }
+                    val o = JSONObject(txt)
+                    val n = o.optInt("count", 0)
+                    if (primeraEmerg) {
+                        primeraEmerg = false
+                        val u0 = o.optJSONObject("ultima")
+                        if (u0 != null) vistosEmerg.add(u0.optInt("id", 0).toString())
+                    } else if (n > 0) {
+                        val u = o.optJSONObject("ultima")
+                        val id = u?.optInt("id", 0) ?: 0
+                        if (vistosEmerg.add(id.toString())) {
+                            val nombre = u?.optString("nombre", "") ?: ""
+                            val tel = u?.optString("telefono", "") ?: ""
+                            notificar(id, "🚨 EMERGENCIA de un chofer", "$nombre · $tel")
                         }
                     }
                 }

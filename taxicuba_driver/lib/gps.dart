@@ -9,4 +9,12 @@ class Gps {
     final m = await _canal.invokeMethod<Map>('posicion');
     return LatLng((m!['lat'] as num).toDouble(), (m['lng'] as num).toDouble());
   }
+
+  /// Posición + rumbo (grados, 0-360). Rumbo = -1 si no se conoce.
+  static Future<(LatLng, double)> posicionConDireccion() async {
+    final m = await _canal.invokeMethod<Map>('posicion');
+    final pos = LatLng((m!['lat'] as num).toDouble(), (m['lng'] as num).toDouble());
+    final h = (m['heading'] as num?)?.toDouble() ?? -1;
+    return (pos, h);
+  }
 }

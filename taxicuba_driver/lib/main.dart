@@ -3,17 +3,17 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
 import 'gps.dart';
 import 'telefono.dart';
 import 'servicio.dart';
 import 'sistema.dart';
-import 'actualizacion.dart';
 import 'splash.dart';
 
 // Identidad TaxiXpress
@@ -21,6 +21,12 @@ class CM {
   static const navy = Color(0xFF0A1E3C);
   static const gold = Color(0xFFFFC107);
 }
+
+// Límites de Cuba: restringe el mapa para que no se pueda salir del país.
+final _cubaLatLngBounds = ml.LatLngBounds(
+  southwest: const ml.LatLng(19.60, -85.10), // suroeste
+  northeast: const ml.LatLng(23.50, -73.85), // noreste
+);
 
 void main() {
   runApp(const ChoferApp());
@@ -31,10 +37,10 @@ class ChoferApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'TaxiXpress Chofer',
+      title: 'TaxiXpress Conductores',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.green),
-      home: const PantallaCarga(child: VigilanteVersion(app: 'chofer', child: PuertaChofer())),
+      home: const PantallaCarga(child: PuertaChofer()),
     );
   }
 }
@@ -105,6 +111,9 @@ class _PuertaChoferState extends State<PuertaChofer> {
   bool enviando = false, validando = true;
   bool verClave = false;
   final reg = RegistroChofer();
+  bool telVerificado = false;
+  bool enviandoOtp = false;
+  final codigoC = TextEditingController();
   final loginTelC = TextEditingController(text: '+53');
   final loginClaveC = TextEditingController();
 
@@ -133,6 +142,30 @@ class _PuertaChoferState extends State<PuertaChofer> {
 
   void _snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
+  Future<void> enviarOtp() async {
+    if (reg.tel.text.trim().length < 8) { _snack('Pon tu teléfono primero (+53...)'); return; }
+    setState(() => enviandoOtp = true);
+    try {
+      await ApiChofer.enviarOtp(reg.tel.text.trim());
+      _snack('Código enviado por SMS. Revisa tu teléfono.');
+    } catch (e) {
+      _snack('No se pudo enviar el SMS: $e');
+    }
+    setState(() => enviandoOtp = false);
+  }
+
+  Future<void> verificarOtp() async {
+    if (codigoC.text.trim().length < 4) { _snack('Escribe el código que llegó por SMS'); return; }
+    try {
+      await ApiChofer.verificarOtp(reg.tel.text.trim(), codigoC.text.trim());
+      setState(() => telVerificado = true);
+      _snack('Teléfono verificado ✅');
+    } catch (e) {
+      setState(() => telVerificado = false);
+      _snack('$e');
+    }
+  }
+
   Future<void> enviarSolicitud() async {
     final faltanDatos = <String>[];
     if (reg.nombre.text.trim().isEmpty) faltanDatos.add('nombre');
@@ -149,6 +182,10 @@ class _PuertaChoferState extends State<PuertaChofer> {
     }
     if (reg.clave.text != reg.clave2.text) {
       _snack('Las contraseñas no coinciden');
+      return;
+    }
+    if (!telVerificado) {
+      _snack('Verifica tu teléfono por SMS antes de enviar la solicitud.');
       return;
     }
     final faltanFotos = <String>[];
@@ -211,7 +248,7 @@ class _PuertaChoferState extends State<PuertaChofer> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('TaxiXpress Chofer'),
+      appBar: AppBar(title: const Text('TaxiXpress Conductores'),
           backgroundColor: CM.navy, foregroundColor: Colors.white),
       body: SingleChildScrollView(padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -272,6 +309,41 @@ class _PuertaChoferState extends State<PuertaChofer> {
             const SizedBox(height: 10),
             TextField(controller: reg.tel, decoration: const InputDecoration(labelText: 'Teléfono +53 *', border: OutlineInputBorder()),
                 keyboardType: TextInputType.phone),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: telVerificado ? Colors.green.withOpacity(0.08) : const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: telVerificado ? Colors.green : Colors.grey.shade300),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Icon(telVerificado ? Icons.verified : Icons.sms_outlined, color: telVerificado ? Colors.green : CM.navy),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(telVerificado ? 'Teléfono verificado' : 'Verifica tu teléfono por SMS',
+                      style: TextStyle(fontWeight: FontWeight.bold, color: telVerificado ? Colors.green : CM.navy))),
+                ]),
+                if (!telVerificado) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                    onPressed: enviandoOtp ? null : enviarOtp,
+                    icon: enviandoOtp
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.send, size: 18),
+                    label: const Text('Enviar código'))),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(child: TextField(controller: codigoC, keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Código de 6 dígitos', border: OutlineInputBorder()))),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white, padding: const EdgeInsets.all(16)),
+                      onPressed: verificarOtp, child: const Text('Verificar')),
+                  ]),
+                ],
+              ]),
+            ),
             const SizedBox(height: 10),
             TextField(controller: reg.clave, obscureText: !verClave,
                 decoration: InputDecoration(
@@ -405,7 +477,7 @@ class _PantallaEstadoState extends State<PantallaEstado> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('TaxiXpress Chofer'),
+      appBar: AppBar(title: const Text('TaxiXpress Conductores'),
           backgroundColor: CM.navy, foregroundColor: Colors.white),
       body: Center(child: SingleChildScrollView(padding: const EdgeInsets.all(24),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -589,10 +661,17 @@ class Viaje {
   final double min;
   final String vehiculo;
   final String pago;
+  final int pasajeros;
+  final bool mascotas;
+  final bool equipaje;
+  final List<String> paradas;
+  final List<LatLng> paradasPos;
   Viaje({required this.id, required this.cliente, required this.telefono,
     required this.origen, required this.origenTxt, required this.destino,
     required this.destinoTxt, required this.km, required this.precio, required this.min,
-    this.vehiculo = 'auto', this.pago = 'efectivo'});
+    this.vehiculo = 'auto', this.pago = 'efectivo',
+    this.pasajeros = 1, this.mascotas = false, this.equipaje = false,
+    this.paradas = const [], this.paradasPos = const []});
 }
 
 class PantallaChofer extends StatefulWidget {
@@ -602,10 +681,9 @@ class PantallaChofer extends StatefulWidget {
 }
 
 class _PantallaChoferState extends State<PantallaChofer> {
-  bool online = true; // el chofer siempre está disponible
-  final mapCtrl = MapController();
-  final mapCtrlViaje = MapController();
-  CameraFit? _cameraViaje;
+  bool online = true; // conectado = listo para recibir viajes
+  ml.MapLibreMapController? _mlCtrl;
+  ml.MapLibreMapController? _mlCtrlViaje;
   LatLng miPos = const LatLng(23.1136, -82.3666);
   List<Viaje> solicitudes = [];
   Viaje? viajeActivo;
@@ -616,7 +694,10 @@ class _PantallaChoferState extends State<PantallaChofer> {
   bool cargando = false;
   bool sinConexion = false;
   bool ayudaActiva = false;
+  Map<String, dynamic>? miAyuda; // mi ayuda/emergencia activa
+  List<Map<String, dynamic>> ayudas = []; // ayudas de otros choferes
   double saldo = 0, saldoMin = 500;
+  String? _miFoto;
   Timer? timerPos;
   Timer? timerChequeo;
   Timer? timerRuta;
@@ -633,14 +714,29 @@ class _PantallaChoferState extends State<PantallaChofer> {
     } catch (_) {}
   }
 
+  Future<void> _cargarFoto() async {
+    try {
+      final p = await ApiChofer.perfil();
+      final d = p['driver'];
+      final f = (d?['foto'] ?? '').toString();
+      if (!mounted) return;
+      setState(() => _miFoto = f.isEmpty ? null : (f.startsWith('http') ? f : ApiChofer.base + f));
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
+    _disclosureUbicacion();
     _cargar();
     _cargarBilletera();
+    _cargarFoto();
     // Sin WebSockets: refrescamos la lista de solicitudes cada 6 seg
     timerSolicitudes = Timer.periodic(const Duration(seconds: 6), (_) {
       if (viajeActivo == null) { _cargar(); _cargarBilletera(); }
+    _cargarAyuda();
+    _cargarAyudasCercanas();
+      _cargarAyudasCercanas();
     });
     // Asegura el servicio de notificaciones activo
     ApiChofer.cargarToken().then((_) {
@@ -648,15 +744,43 @@ class _PantallaChoferState extends State<PantallaChofer> {
     });
     // Reporta mi posición cada 12 seg (para el mapa del cliente)
     Future.delayed(const Duration(seconds: 2), () => _reportarPos());
-    timerPos = Timer.periodic(const Duration(seconds: 12), (_) => _reportarPos());
+    timerPos = Timer.periodic(const Duration(seconds: 6), (_) => _reportarPos());
     _cargarAyuda();
+    // Recupera el estado conectado/desconectado guardado (persiste aunque cierre la app)
+    Sistema.getOnline().then((v) {
+      if (!mounted) return;
+      setState(() => online = v);
+      ApiChofer.setOnline(v);
+      if (v) _cargar();
+    });
   }
 
   Future<void> _reportarPos() async {
     try {
-      final p = await Gps.posicion();
+      final (p, h) = await Gps.posicionConDireccion();
       if (mounted) setState(() => miPos = p);
-      ApiChofer.enviarPos(p.latitude, p.longitude);
+      ApiChofer.enviarPos(p.latitude, p.longitude, heading: h >= 0 ? h : null);
+      _redibujarBusqueda();
+      _redibujarViaje();
+    } catch (_) {}
+  }
+
+  // Aviso de uso de ubicación (se muestra una sola vez, antes del permiso del sistema).
+  Future<void> _disclosureUbicacion() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('disclosure_ubicacion') == true) return;
+      await prefs.setBool('disclosure_ubicacion', true);
+      if (!mounted) return;
+      await showDialog(context: context, builder: (_) => AlertDialog(
+        title: const Text('Uso de tu ubicación'),
+        content: const Text('TaxiXpress usa tu ubicación para mostrarte en el mapa, calcular el viaje y avisarte de solicitudes cercanas. Puedes desactivar el permiso cuando quieras en los ajustes del teléfono.'),
+        actions: [
+          TextButton(
+            onPressed: () => Sistema.abrirUrl('https://taxixpress.solution-webs.com/privacidad.html'),
+            child: const Text('Política de privacidad')),
+          ElevatedButton(onPressed: () => Navigator.pop(context), child: const Text('Entendido')),
+        ]));
     } catch (_) {}
   }
 
@@ -681,14 +805,136 @@ class _PantallaChoferState extends State<PantallaChofer> {
     }
   }
 
+  String _detallesViaje(Viaje v) {
+    final partes = <String>['👥 ${v.pasajeros} pasajero${v.pasajeros > 1 ? 's' : ''}'];
+    if (v.mascotas) partes.add('🐾 Mascotas');
+    if (v.equipaje) partes.add('🧳 Equipaje');
+    final linea = partes.join(' · ');
+    if (v.paradas.isEmpty) return linea;
+    final stops = v.paradas.asMap().entries
+        .map((e) => '${e.key + 1}. ${e.value.isEmpty ? 'Parada ${e.key + 1}' : e.value}')
+        .join('\n');
+    return '$linea\nParadas:\n$stops';
+  }
+
   Future<void> centrarme() async {
     try {
       final p = await Gps.posicion();
       setState(() => miPos = p);
-      (viajeActivo != null ? mapCtrlViaje : mapCtrl).move(p, 15);
+      (viajeActivo != null ? _mlCtrlViaje : _mlCtrl)?.animateCamera(
+          ml.CameraUpdate.newLatLngZoom(ml.LatLng(p.latitude, p.longitude), 15));
     } catch (e) {
       snack('$e');
     }
+  }
+
+  ml.LatLngBounds _boundsDe(List<LatLng> pts) {
+    double s = pts.first.latitude, n = pts.first.latitude;
+    double w = pts.first.longitude, e = pts.first.longitude;
+    for (final p in pts) {
+      if (p.latitude < s) s = p.latitude;
+      if (p.latitude > n) n = p.latitude;
+      if (p.longitude < w) w = p.longitude;
+      if (p.longitude > e) e = p.longitude;
+    }
+    return ml.LatLngBounds(southwest: ml.LatLng(s, w), northeast: ml.LatLng(n, e));
+  }
+
+  Future<void> _cargarImagenes(ml.MapLibreMapController? c) async {
+    if (c == null) return;
+    for (final id in ['moto', 'triciclo', 'auto', 'confort']) {
+      try {
+        final data = await rootBundle.load('assets/veh_$id.png');
+        await c.addImage('veh_$id', data.buffer.asUint8List());
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _estiloListoBusqueda() async {
+    await _cargarImagenes(_mlCtrl);
+    await _redibujarBusqueda();
+  }
+
+  Future<void> _estiloListoViaje() async {
+    await _cargarImagenes(_mlCtrlViaje);
+    await _redibujarViaje();
+  }
+
+  Future<void> _redibujarBusqueda() async {
+    final c = _mlCtrl;
+    if (c == null) return;
+    try { await c.clearCircles(); } catch (_) { return; }
+    try {
+      await c.addCircle(ml.CircleOptions(
+          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+          circleRadius: 10, circleColor: '#2E7D32',
+          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      for (final s in solicitudes) {
+        await c.addCircle(ml.CircleOptions(
+            geometry: ml.LatLng(s.origen.latitude, s.origen.longitude),
+            circleRadius: 9, circleColor: '#1565C0',
+            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      }
+      for (final a in ayudas) {
+        final lat = a['lat'], lng = a['lng'];
+        if (lat == null || lng == null) continue;
+        final esEmerg = a['tipo'] == 'emergencia';
+        await c.addCircle(ml.CircleOptions(
+            geometry: ml.LatLng((lat as num).toDouble(), (lng as num).toDouble()),
+            circleRadius: 16,
+            circleColor: esEmerg ? '#D32F2F' : '#F57C00',
+            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 4),
+            {'ayudaId': a['id']});
+      }
+    } catch (_) {}
+  }
+
+  void _tapCirculo(ml.Circle circle) {
+    final id = circle.data?['ayudaId'];
+    if (id == null) return;
+    for (final a in ayudas) {
+      if (a['id'] == id) { _verAyuda(a); return; }
+    }
+  }
+
+  Future<void> _redibujarViaje() async {
+    final c = _mlCtrlViaje;
+    if (c == null) return;
+    try { await c.clearLines(); await c.clearCircles(); } catch (_) { return; }
+    final v = viajeActivo;
+    try {
+      if (ruta.length >= 2) {
+        await c.addLine(ml.LineOptions(
+            geometry: ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
+            lineColor: '#1565C0', lineWidth: 4));
+      }
+      await c.addCircle(ml.CircleOptions(
+          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+          circleRadius: 10, circleColor: '#2E7D32',
+          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      if (v != null) {
+        await c.addCircle(ml.CircleOptions(
+            geometry: ml.LatLng(v.origen.latitude, v.origen.longitude),
+            circleRadius: 9, circleColor: '#1565C0',
+            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+        for (final p in v.paradasPos) {
+          await c.addCircle(ml.CircleOptions(
+              geometry: ml.LatLng(p.latitude, p.longitude),
+              circleRadius: 8, circleColor: '#F57C00',
+              circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+        }
+        await c.addCircle(ml.CircleOptions(
+            geometry: ml.LatLng(v.destino.latitude, v.destino.longitude),
+            circleRadius: 9, circleColor: '#D32F2F',
+            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      }
+    } catch (_) {}
+  }
+
+  void _encuadrarViaje(List<LatLng> pts) {
+    if (pts.isEmpty) return;
+    _mlCtrlViaje?.animateCamera(ml.CameraUpdate.newLatLngBounds(_boundsDe(pts),
+        left: 40, right: 40, top: 40, bottom: 260));
   }
 
   void iniciarEnvio(Viaje v) {
@@ -711,7 +957,14 @@ class _PantallaChoferState extends State<PantallaChofer> {
   }
 
   void toggleOnline(bool v) {
-    // Redundante: el chofer ahora siempre está disponible.
+    setState(() {
+      online = v;
+      if (!v) solicitudes = [];
+    });
+    Sistema.setOnline(v);
+    ApiChofer.setOnline(v);
+    if (v) _cargar();
+    snack(v ? 'Listo para recibir viajes' : 'Desconectado');
   }
 
   Viaje _parse(Map m) {
@@ -721,6 +974,16 @@ class _PantallaChoferState extends State<PantallaChofer> {
     final dLng = (m['dLng'] as num).toDouble();
     final oDir = (m['oDireccion'] ?? '').toString().trim();
     final dDir = (m['dDireccion'] ?? '').toString().trim();
+    final paradasList = <String>[];
+    final paradasPos = <LatLng>[];
+    try {
+      final arr = json.decode((m['paradas'] ?? '[]').toString()) as List;
+      for (final e in arr) {
+        final em = Map<String, dynamic>.from(e as Map);
+        paradasPos.add(LatLng((em['lat'] as num).toDouble(), (em['lng'] as num).toDouble()));
+        paradasList.add((em['direccion'] ?? '').toString());
+      }
+    } catch (_) {}
     return Viaje(
       id: (m['id'] as num).toInt(),
       cliente: (m['clienteNombre'] ?? 'Cliente').toString(),
@@ -734,6 +997,11 @@ class _PantallaChoferState extends State<PantallaChofer> {
       min: (m['km'] as num).toDouble() / 30 * 60,
       vehiculo: (m['vehiculo'] ?? 'auto').toString(),
       pago: (m['pago'] ?? 'efectivo').toString(),
+      pasajeros: (m['pasajeros'] as num?)?.toInt() ?? 1,
+      mascotas: (m['mascotas'] == 1 || m['mascotas'] == true),
+      equipaje: (m['equipaje'] == 1 || m['equipaje'] == true),
+      paradas: paradasList,
+      paradasPos: paradasPos,
     );
   }
 
@@ -759,6 +1027,10 @@ class _PantallaChoferState extends State<PantallaChofer> {
   }
 
   Future<void> _cargar() async {
+    if (!online) {
+      if (mounted) setState(() { solicitudes = []; sinConexion = false; });
+      return;
+    }
     try {
       final list = await ApiChofer.buscando();
       if (!mounted) return;
@@ -770,6 +1042,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
             .toList();
       });
       _resolverDirecciones(solicitudes);
+      _redibujarBusqueda();
     } catch (e) {
       if (mounted) setState(() => sinConexion = true);
     }
@@ -781,11 +1054,6 @@ class _PantallaChoferState extends State<PantallaChofer> {
     setState(() => cargando = true);
     try {
       await ApiChofer.aceptar(v.id);
-      // Encuadre inicial estable (se calcula una sola vez)
-      _cameraViaje = CameraFit.bounds(
-        bounds: LatLngBounds.fromPoints([miPos, v.origen, v.destino]),
-        padding: const EdgeInsets.all(60),
-      );
       setState(() { viajeActivo = v; faseViaje = 'esperando'; solicitudes = []; });
       // Traza la ruta desde mi ubicación hasta el cliente (recogida).
       // No forzamos encuadre: el mapa usa initialCameraFit al crearse.
@@ -844,34 +1112,33 @@ class _PantallaChoferState extends State<PantallaChofer> {
     snack('Viaje #${v.id} rechazado. No te llegará más.');
   }
 
-  Future<void> trazar(LatLng o, LatLng d, {bool encuadrar = true}) async {
+  Future<void> trazar(LatLng o, LatLng d, {bool encuadrar = true, List<LatLng> via = const []}) async {
+    final puntos = <LatLng>[o, ...via, d];
     try {
+      final coords = puntos.map((p) => '${p.longitude},${p.latitude}').join(';');
       final url = Uri.parse(
-          'https://router.project-osrm.org/route/v1/driving/${o.longitude},${o.latitude};${d.longitude},${d.latitude}?overview=full&geometries=geojson');
+          'https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson');
       final r = await http.get(url).timeout(const Duration(seconds: 12));
       final j = json.decode(r.body);
       if (j['code'] == 'Ok') {
-        final coords = (j['routes'][0]['geometry']['coordinates'] as List);
+        final coords2 = (j['routes'][0]['geometry']['coordinates'] as List);
         setState(() {
-          ruta = coords.map<LatLng>((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble())).toList();
+          ruta = coords2.map<LatLng>((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble())).toList();
         });
+        _redibujarViaje();
         if (encuadrar) {
-          final puntos = List<LatLng>.from(ruta);
+          final pts = List<LatLng>.from(ruta);
           Future.delayed(const Duration(milliseconds: 500), () {
             if (!mounted) return;
-            try {
-              mapCtrlViaje.fitCamera(CameraFit.bounds(
-                bounds: LatLngBounds.fromPoints(puntos),
-                padding: const EdgeInsets.all(40),
-              ));
-            } catch (_) {}
+            _encuadrarViaje(pts);
           });
         }
         return;
       }
       throw 'x';
     } catch (_) {
-      setState(() => ruta = [o, d]);
+      setState(() => ruta = puntos);
+      _redibujarViaje();
     }
   }
 
@@ -897,26 +1164,17 @@ class _PantallaChoferState extends State<PantallaChofer> {
     final v = viajeActivo!;
     return Stack(children: [
       Positioned.fill(
-        child: FlutterMap(
+        child: ml.MapLibreMap(
           key: const ValueKey('mapa-viaje'),
-          mapController: mapCtrlViaje,
-          options: MapOptions(
-            initialCameraFit: _cameraViaje,
-          ),
-          children: [
-            TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'cu.taxicuba.taxicuba_driver'),
-            if (ruta.isNotEmpty)
-              PolylineLayer(polylines: [Polyline(points: ruta, strokeWidth: 5, color: Colors.blue)]),
-          MarkerLayer(markers: [
-            Marker(point: miPos, width: 50, height: 50,
-                child: const Icon(Icons.location_on, color: Colors.green, size: 48)),
-            Marker(point: v.origen, width: 45, height: 45,
-                child: const Icon(Icons.person_pin_circle, color: Colors.blue, size: 40)),
-            Marker(point: v.destino, width: 40, height: 40,
-                child: const Icon(Icons.flag, color: Colors.red, size: 34)),
-          ]),
-        ],
+          styleString: 'https://tiles.openfreemap.org/styles/liberty',
+          initialCameraPosition: ml.CameraPosition(
+            target: ml.LatLng(v.origen.latitude, v.origen.longitude), zoom: 14),
+          cameraTargetBounds: ml.CameraTargetBounds(_cubaLatLngBounds),
+          minMaxZoomPreference: const ml.MinMaxZoomPreference(3, 20),
+          logoEnabled: false,
+          attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
+          onMapCreated: (c) => _mlCtrlViaje = c,
+          onStyleLoadedCallback: _estiloListoViaje,
         ),
       ),
       Positioned(left: 12, top: 44,
@@ -973,7 +1231,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
               SizedBox(width: double.infinity, child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white, padding: const EdgeInsets.all(14)),
                   onPressed: () { setState(() => faseViaje = 'encurso');
-                    trazar(miPos, v.destino, encuadrar: true); },
+                    trazar(miPos, v.destino, encuadrar: true, via: v.paradasPos); },
                   icon: const Icon(Icons.play_arrow),
                   label: const Text('INICIAR VIAJE',
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)))),
@@ -989,40 +1247,154 @@ class _PantallaChoferState extends State<PantallaChofer> {
     ]);
   }
 
+  bool get soyEmergencia => miAyuda != null && (miAyuda!['tipo'] ?? 'ayuda') == 'emergencia';
+
   Future<void> _cargarAyuda() async {
     try {
       final a = await ApiChofer.miAyuda();
-      if (mounted) setState(() => ayudaActiva = a != null);
+      if (!mounted) return;
+      setState(() { miAyuda = a; ayudaActiva = a != null; });
     } catch (_) {}
   }
 
-  Future<void> _toggleAyuda() async {
-    if (ayudaActiva) {
-      await ApiChofer.cerrarAyuda();
-      setState(() => ayudaActiva = false);
-      snack('Ayuda cerrada.');
-      return;
-    }
-    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
-      title: const Text('Pedir ayuda en la vía'),
-      content: const Text('Se avisará a TODOS los choferes con tu nombre y tu teléfono.'),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-            onPressed: () => Navigator.pop(context, true), child: const Text('Pedir ayuda')),
-      ]));
-    if (ok != true) return;
+  Future<void> _cargarAyudasCercanas() async {
+    if (!online) { if (mounted) setState(() => ayudas = []); _redibujarBusqueda(); return; }
     try {
-      await ApiChofer.pedirAyuda();
-      setState(() => ayudaActiva = true);
+      final list = await ApiChofer.ayudasActivas();
+      if (mounted) setState(() => ayudas = list);
+      _redibujarBusqueda();
+    } catch (_) {}
+  }
+
+  String _motivoTexto(String s) {
+    switch (s) {
+      case 'averia': return 'Avería del vehículo';
+      case 'accidente': return 'Accidente';
+      case 'otro': return 'Otra situación';
+      case 'peligro': return 'En peligro';
+      default: return s;
+    }
+  }
+
+  Future<void> _ayudaNormal() async {
+    if (ayudaActiva) { await _cerrarAyuda(); return; }
+    final motivo = await showModalBottomSheet<String>(context: context, builder: (_) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Padding(padding: EdgeInsets.all(14),
+            child: Text('¿Qué necesitas?', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: CM.navy))),
+        ListTile(leading: const Icon(Icons.build, color: Colors.orange), title: const Text('Avería del vehículo'),
+            onTap: () => Navigator.pop(context, 'averia')),
+        ListTile(leading: const Icon(Icons.car_crash, color: Colors.orange), title: const Text('Accidente'),
+            onTap: () => Navigator.pop(context, 'accidente')),
+        ListTile(leading: const Icon(Icons.help_outline, color: Colors.orange), title: const Text('Otro'),
+            onTap: () => Navigator.pop(context, 'otro')),
+        const SizedBox(height: 8),
+      ])));
+    if (motivo == null) return;
+    try {
+      await ApiChofer.pedirAyuda(tipo: 'ayuda', subtipo: motivo);
+      await _cargarAyuda();
       snack('Ayuda solicitada. Los choferes fueron avisados.');
     } catch (e) { snack('No se pudo: $e'); }
+  }
+
+  Future<void> _emergencia() async {
+    try {
+      await ApiChofer.pedirAyuda(tipo: 'emergencia', subtipo: 'peligro');
+      await _cargarAyuda();
+      snack('🚨 EMERGENCIA enviada. Todos fueron avisados.');
+    } catch (e) { snack('No se pudo enviar: $e'); }
+  }
+
+  Future<void> _cerrarAyuda() async {
+    final esEmerg = soyEmergencia;
+    await ApiChofer.cerrarAyuda();
+    if (mounted) setState(() { ayudaActiva = false; miAyuda = null; });
+    snack(esEmerg ? 'Avisaste a los demás que estás a salvo.' : 'Ayuda cerrada.');
+  }
+
+  Future<void> _ayudaVoy(int id) async {
+    await ApiChofer.ayudaVoy(id);
+    await _cargarAyudasCercanas();
+    snack('Avisaste que vas en camino.');
+  }
+
+  Future<void> _comoLlegar(double lat, double lng) async {
+    await Sistema.abrirUrl('https://www.google.com/maps/dir/?api=1&destination=$lat,$lng');
+  }
+
+  void _verAyuda(Map<String, dynamic> a) {
+    final esEmerg = (a['tipo'] ?? 'ayuda') == 'emergencia';
+    showModalBottomSheet(context: context, builder: (_) => SafeArea(child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(esEmerg ? Icons.emergency : Icons.health_and_safety,
+              color: esEmerg ? Colors.red : Colors.orange, size: 28),
+          const SizedBox(width: 8),
+          Expanded(child: Text(esEmerg ? '🚨 EMERGENCIA' : 'Ayuda en la vía',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: esEmerg ? Colors.red : CM.navy))),
+        ]),
+        const SizedBox(height: 8),
+        Text(a['nombre']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        if ((a['carro'] ?? '').toString().isNotEmpty)
+          Text('${a['carro']} • ${a['chapa'] ?? ''}', style: const TextStyle(color: Colors.grey)),
+        if ((a['subtipo'] ?? '').toString().isNotEmpty)
+          Text(_motivoTexto(a['subtipo'].toString()), style: const TextStyle(color: Colors.grey)),
+        if (((a['cuantos'] ?? 0) as num) > 0)
+          Text('${a['cuantos']} chofer(es) van en camino',
+              style: const TextStyle(color: Colors.green, fontSize: 13, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+            onPressed: () { Navigator.pop(context); Telefono.llamar(a['telefono'].toString()); },
+            icon: const Icon(Icons.call), label: const Text('Llamar'))),
+          const SizedBox(width: 8),
+          Expanded(child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white),
+            onPressed: (a['lat'] == null || a['lng'] == null) ? null : () { Navigator.pop(context); _comoLlegar((a['lat'] as num).toDouble(), (a['lng'] as num).toDouble()); },
+            icon: const Icon(Icons.directions), label: const Text('Cómo llegar'))),
+        ]),
+        const SizedBox(height: 8),
+        SizedBox(width: double.infinity, child: OutlinedButton.icon(
+          onPressed: () { Navigator.pop(context); _ayudaVoy(a['id'] as int); },
+          icon: const Icon(Icons.directions_car),
+          label: Text((a['yoVoy'] == true) ? 'Ya avisaste que vas' : 'Voy en camino'))),
+        const SizedBox(height: 4),
+      ]))));
   }
 
   Future<void> _abrirWhatsapp() async {
     final url = await ApiChofer.whatsapp();
     if (url.isEmpty) { snack('El grupo de WhatsApp aún no está configurado.'); return; }
     await Sistema.abrirUrl(url);
+  }
+
+  Widget _bannerAyuda() {
+    final esEmerg = soyEmergencia;
+    final enCamino = (miAyuda?['cuantos'] ?? 0) as num;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: esEmerg ? Colors.red : Colors.orange,
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8)]),
+      child: Row(children: [
+        Icon(esEmerg ? Icons.emergency : Icons.health_and_safety, color: Colors.white),
+        const SizedBox(width: 8),
+        Expanded(child: Text(esEmerg ? '🚨 EMERGENCIA ACTIVA' : 'Ayuda activa',
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
+        if (enCamino > 0)
+          Padding(padding: const EdgeInsets.only(right: 8),
+              child: Text('$enCamino en camino',
+                  style: const TextStyle(color: Colors.white, fontSize: 12))),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.white, foregroundColor: esEmerg ? Colors.red : Colors.orange),
+          onPressed: _cerrarAyuda,
+          child: Text(esEmerg ? 'Fuera de peligro' : 'Resuelto')),
+      ]));
   }
 
   Widget _barraSaldo() {
@@ -1036,13 +1408,16 @@ class _PantallaChoferState extends State<PantallaChofer> {
         color: (saldo < saldoMin) ? const Color(0xFFB00020) : CM.navy,
         child: Row(children: [
           Icon(saldo < saldoMin ? Icons.account_balance_wallet
-                  : (sinConexion ? Icons.wifi_off : Icons.check_circle),
-              color: saldo < saldoMin ? Colors.white : (sinConexion ? Colors.orange : Colors.green), size: 20),
+                  : (sinConexion ? Icons.wifi_off : (online ? Icons.check_circle : Icons.portable_wifi_off)),
+              color: saldo < saldoMin ? Colors.white : (sinConexion ? Colors.orange : (online ? Colors.green : Colors.grey)), size: 20),
           const SizedBox(width: 8),
           Expanded(child: Text(
               saldo < saldoMin
                   ? 'Saldo insuficiente: ${saldo.toStringAsFixed(0)} CUP. Toca para recargar'
-                  : (sinConexion ? 'Sin conexión — reintentando...' : 'Disponible · saldo ${saldo.toStringAsFixed(0)} CUP'),
+                  : (sinConexion
+                      ? 'Sin conexión — reintentando...'
+                      : (online ? 'Disponible · saldo ${saldo.toStringAsFixed(0)} CUP'
+                                : 'Desconectado · saldo ${saldo.toStringAsFixed(0)} CUP')),
               style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
           if (saldo < saldoMin) const Icon(Icons.chevron_right, color: Colors.white),
         ]),
@@ -1060,18 +1435,24 @@ class _PantallaChoferState extends State<PantallaChofer> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('TaxiXpress Chofer', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('TaxiXpress Conductores', style: TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: CM.navy,
         foregroundColor: Colors.white,
         actions: [
           IconButton(onPressed: centrarme,
               icon: const Icon(Icons.my_location), tooltip: 'Mi GPS'),
-          IconButton(
-              onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const PerfilChofer())),
-              icon: const Icon(Icons.person), tooltip: 'Mi perfil'),
-          Padding(padding: const EdgeInsets.only(right: 12),
-            child: Center(child: Text('${gananciasHoy.toStringAsFixed(0)} CUP', style: const TextStyle(fontWeight: FontWeight.bold)))),
+          InkWell(
+            onTap: () async {
+              await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PerfilChofer()));
+              _cargarFoto();
+            },
+            customBorder: const CircleBorder(),
+            child: CircleAvatar(radius: 16, backgroundColor: Colors.white24,
+              backgroundImage: _miFoto != null ? NetworkImage(_miFoto!) : null,
+              child: _miFoto == null ? const Icon(Icons.person, color: Colors.white, size: 20) : null),
+          ),
+          Padding(padding: const EdgeInsets.only(left: 8, right: 12),
+            child: Center(child: Text('${saldo.toStringAsFixed(0)} CUP', style: const TextStyle(fontWeight: FontWeight.bold)))),
         ],
       ),
       body: viajeActivo != null
@@ -1079,44 +1460,46 @@ class _PantallaChoferState extends State<PantallaChofer> {
           : Stack(children: [
               // Mapa a pantalla completa
               Positioned.fill(
-                child: FlutterMap(
+                child: ml.MapLibreMap(
                   key: const ValueKey('mapa-busqueda'),
-                  mapController: mapCtrl,
-                  options: const MapOptions(initialCenter: LatLng(23.1136, -82.3666), initialZoom: 12),
-                  children: [
-                    TileLayer(urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                        userAgentPackageName: 'cu.taxicuba.taxicuba_driver'),
-                    MarkerLayer(markers: [
-                      Marker(point: miPos, width: 50, height: 50,
-                          child: const Icon(Icons.location_on, color: Colors.green, size: 46)),
-                      ...solicitudes.map((s) => Marker(point: s.origen, width: 45, height: 45,
-                          child: const Icon(Icons.person_pin_circle, color: Colors.blue, size: 38))),
-                    ]),
-                  ],
+                  styleString: 'https://tiles.openfreemap.org/styles/liberty',
+                  initialCameraPosition: ml.CameraPosition(
+                    target: ml.LatLng(miPos.latitude, miPos.longitude), zoom: 12),
+                  cameraTargetBounds: ml.CameraTargetBounds(_cubaLatLngBounds),
+                  minMaxZoomPreference: const ml.MinMaxZoomPreference(3, 20),
+                  logoEnabled: false,
+                  attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
+                  onMapCreated: (c) { _mlCtrl = c; c.onCircleTapped.add(_tapCirculo); },
+                  onStyleLoadedCallback: _estiloListoBusqueda,
                 ),
               ),
               // Barra de saldo (arriba)
               Positioned(top: 0, left: 0, right: 0, child: _barraSaldo()),
+              if (ayudaActiva) Positioned(top: 54, left: 12, right: 12, child: _bannerAyuda()),
               // Botones flotantes: ayuda en la vía y WhatsApp
               Positioned(right: 12, top: 62, child: Column(children: [
-                _botonRedondo(ayudaActiva ? Icons.close : Icons.health_and_safety,
-                    ayudaActiva ? 'Cerrar ayuda' : 'Ayuda en la vía',
-                    ayudaActiva ? Colors.grey : Colors.red, _toggleAyuda),
+                _botonRedondo(Icons.health_and_safety, 'Pedir ayuda en la vía',
+                    Colors.orange, _ayudaNormal),
+                const SizedBox(height: 10),
+                _SosButton(onActivate: _emergencia),
                 const SizedBox(height: 10),
                 _botonRedondo(Icons.chat, 'Grupo de WhatsApp de choferes',
                     const Color(0xFF25D366), _abrirWhatsapp),
               ])),
-              // Esperando solicitudes
+              // Interruptor conectado / desconectado
               if (solicitudes.isEmpty)
                 Positioned(left: 0, right: 0, bottom: 22, child: Center(child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(24),
                       boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8)]),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                    const SizedBox(width: 10),
-                    Text(sinConexion ? 'Sin conexión — reintentando...' : 'Esperando solicitudes...',
-                        style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+                    Icon(online ? Icons.wifi_tethering : Icons.portable_wifi_off,
+                        color: online ? Colors.green : Colors.grey),
+                    const SizedBox(width: 8),
+                    Text(online ? 'Listo para recibir viajes' : 'Desconectado',
+                        style: TextStyle(fontWeight: FontWeight.bold,
+                            color: online ? CM.navy : Colors.grey)),
+                    Switch(value: online, activeColor: CM.navy, onChanged: toggleOnline),
                   ]),
                 ))),
               // Tarjeta blanca con las solicitudes (solo cuando hay)
@@ -1141,6 +1524,8 @@ class _PantallaChoferState extends State<PantallaChofer> {
                               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                 Text('#${s.id} • ${s.cliente}', style: const TextStyle(fontWeight: FontWeight.bold)),
                                 Text('📍 ${s.origenTxt}\n🏁 ${s.destinoTxt}\n${s.km.toStringAsFixed(1)} km • ~${s.min.toStringAsFixed(0)} min • ${s.precio.toStringAsFixed(0)} CUP\n${_etiquetaVehiculo(s.vehiculo)} • ${s.pago}'),
+                                const SizedBox(height: 4),
+                                Text(_detallesViaje(s), style: const TextStyle(fontSize: 12.5, color: CM.navy, fontWeight: FontWeight.w600)),
                                 const SizedBox(height: 8),
                                 Row(children: [
                                   Expanded(child: ElevatedButton(
@@ -1190,6 +1575,27 @@ class _PerfilChoferState extends State<PerfilChofer> {
     });
   }
   String url(String? u) => (u == null || u.isEmpty) ? '' : (u.startsWith('http') ? u : ApiChofer.base + u);
+  Future<void> _eliminarMiCuenta() async {
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Eliminar mi cuenta'),
+      content: const Text('Se borrarán tu cuenta y tus datos personales. Esta acción no se puede deshacer.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(context, true), child: const Text('Eliminar')),
+      ]));
+    if (ok != true) return;
+    try {
+      await ApiChofer.eliminarCuenta();
+      await ServicioChofer.detener();
+      await ApiChofer.borrarSesion();
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const PuertaChofer()), (_) => false);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No se pudo eliminar: $e')));
+    }
+  }
   Future<void> foto(String tipo) async {
     final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1024, imageQuality: 80);
     if (f == null) return;
@@ -1332,6 +1738,14 @@ class _PerfilChoferState extends State<PerfilChofer> {
                   await Sistema.abrirUrl(url);
                 },
                 icon: const Icon(Icons.chat), label: const Text('Unirme al grupo de WhatsApp de choferes'))),
+              TextButton.icon(
+                onPressed: () => Sistema.abrirUrl('https://taxixpress.solution-webs.com/privacidad.html'),
+                icon: const Icon(Icons.privacy_tip_outlined, size: 18, color: CM.navy),
+                label: const Text('Política de privacidad', style: TextStyle(color: CM.navy))),
+              TextButton.icon(
+                onPressed: _eliminarMiCuenta,
+                icon: const Icon(Icons.delete_forever, size: 18, color: Colors.red),
+                label: const Text('Eliminar mi cuenta', style: TextStyle(color: Colors.red))),
               TextButton(
                 onPressed: () async {
                   await ServicioChofer.detener();
@@ -1497,6 +1911,77 @@ class _RecargarSaldoState extends State<RecargarSaldo> {
           }),
         ],
       ]),
+    );
+  }
+}
+
+// Botón SOS: hay que mantenerlo pulsado 2 segundos para enviar la emergencia.
+class _SosButton extends StatefulWidget {
+  final VoidCallback onActivate;
+  const _SosButton({required this.onActivate});
+  @override
+  State<_SosButton> createState() => _SosButtonState();
+}
+
+class _SosButtonState extends State<_SosButton> {
+  Timer? _disparo;
+  Timer? _anim;
+  final Stopwatch _reloj = Stopwatch();
+  double _progreso = 0;
+  bool _presionando = false;
+
+  void _start() {
+    if (_presionando) return;
+    _reloj.reset();
+    setState(() { _presionando = true; _progreso = 0; });
+    _reloj.start();
+    _anim?.cancel();
+    _anim = Timer.periodic(const Duration(milliseconds: 40), (t) {
+      if (!mounted) { t.cancel(); return; }
+      setState(() => _progreso = (_reloj.elapsedMilliseconds / 2000).clamp(0.0, 1.0));
+      if (_progreso >= 1) t.cancel();
+    });
+    _disparo = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      HapticFeedback.heavyImpact();
+      _cancel();
+      widget.onActivate();
+    });
+  }
+
+  void _cancel() {
+    _disparo?.cancel();
+    _anim?.cancel();
+    if (mounted) setState(() { _presionando = false; _progreso = 0; });
+  }
+
+  @override
+  void dispose() {
+    _disparo?.cancel();
+    _anim?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Mantén 2 segundos para emergencia',
+      child: Listener(
+        onPointerDown: (_) => _start(),
+        onPointerUp: (_) => _cancel(),
+        onPointerCancel: (_) => _cancel(),
+        child: SizedBox(width: 62, height: 62, child: Stack(alignment: Alignment.center, children: [
+          if (_presionando)
+            SizedBox(width: 62, height: 62, child: CircularProgressIndicator(
+                value: _progreso.clamp(0, 1), color: Colors.white,
+                backgroundColor: Colors.white24, strokeWidth: 4)),
+          Container(width: 56, height: 56,
+            decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle,
+                boxShadow: [BoxShadow(color: Colors.black38, blurRadius: 6)]),
+            child: const Center(child: Text('SOS',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)))),
+        ])),
+      ),
     );
   }
 }
