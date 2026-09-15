@@ -36,6 +36,12 @@ flutter build web --release \
 | `DEV_OTP` | — | `1` = devuelve el código OTP en la respuesta (pruebas) |
 | `REGION_LAT` | `23.1136` | Bias de geocodificación (Photon) |
 | `REGION_LNG` | `-82.3666` | Bias de geocodificación (Photon) |
+| `TELEGRAM_BOT_TOKEN` | — | Token del bot de Telegram para notificaciones |
+| `TELEGRAM_CHAT_ID` | — | Chat de Telegram que recibe las notificaciones |
+
+Al registrarse un chofer (`POST /drivers/solicitud`), el backend envía un
+mensaje a Telegram con sus datos (nombre, teléfono, vehículo y chapa). Si las
+variables de Telegram están vacías, la notificación se omite silenciosamente.
 
 ## Producción (bare Node + Apache)
 

@@ -16,6 +16,8 @@ const JWT_SECRET = process.env.JWT_SECRET || 'taxicuba-secreto-cambiar';
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const REGION_LAT = process.env.REGION_LAT || '23.1136';
 const REGION_LNG = process.env.REGION_LNG || '-82.3666';
+const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
+const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
 const client = new OAuth2Client(GOOGLE_CLIENT_ID);
 
 const db = new Database('taxicuba.db');
@@ -107,6 +109,16 @@ function auth(req, res, next) {
   catch { return res.status(401).json({ error: 'token malo' }); }
 }
 const normTel = (t) => String(t || '').replace(/[\s\-().]/g, '');
+
+// Notificación a Telegram (choferes inscritos, etc.). No bloquea la respuesta.
+function notifyTelegram(text) {
+  if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
+  fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text }),
+  }).catch(() => {});
+}
 
 // Auth teléfono Cuba: paso 1 pide código, paso 2 verifica (OTP en SQLite, sobrevive reinicios)
 app.post('/auth/phone/pedir', (req, res) => {
@@ -412,6 +424,12 @@ app.post('/drivers/solicitud', fotosChofer, (req, res) => {
       .run(...cols.map((c) => campos[c]), uid);
   }
   res.json({ ok: true, uid, token: token(uid, 'chofer'), msg: 'Solicitud enviada. Espera aprobación del admin.' });
+  notifyTelegram(
+    `🚕 Nueva solicitud de chofer\n` +
+    `👤 ${nombre}\n` +
+    `📞 ${telefono}\n` +
+    `🚗 ${marca} ${modelo} (${categoria})\n` +
+    `🔖 Chapa: ${chapa}`);
 });
 
 // Entrada chofer: teléfono + contraseña (si la tiene)
