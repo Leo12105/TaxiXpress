@@ -31,3 +31,6 @@ web_apps/
 session.json
 taxicuba_backend/Dockerfile
 taxicuba_backend/.dockerignore
+
+# Informe de auditoría (contiene detalles sensibles, no versionar)
+AUDITORIA-SEGURIDAD.md
