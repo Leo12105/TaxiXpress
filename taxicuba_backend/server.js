@@ -12,7 +12,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
-const JWT_SECRET = process.env.JWT_SECRET || 'taxicuba-secreto-cambiar';
+const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const REGION_LAT = process.env.REGION_LAT || '23.1136';
 const REGION_LNG = process.env.REGION_LNG || '-82.3666';
@@ -124,7 +124,7 @@ function notifyTelegram(text) {
 app.post('/auth/phone/pedir', (req, res) => {
   const telefono = normTel(req.body.telefono);
   if (!telefono) return res.status(400).json({ error: 'falta telefono' });
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const code = String(crypto.randomInt(100000, 1000000));
   db.prepare('INSERT INTO otp(telefono,code,exp) VALUES(?,?,?) ON CONFLICT(telefono) DO UPDATE SET code=excluded.code,exp=excluded.exp')
     .run(telefono, code, Date.now() + 10 * 60 * 1000);
   console.log(`OTP ${telefono}: ${code}`);
@@ -334,7 +334,7 @@ app.post('/otp/enviar', async (req, res) => {
   if (!telefono) return res.status(400).json({ error: 'teléfono inválido' });
   const key = process.env.TRUSTID_API_KEY || '';
   if (!key) return res.status(500).json({ error: 'SMS no configurado' });
-  const codigo = String(Math.floor(100000 + Math.random() * 900000));
+  const codigo = String(crypto.randomInt(100000, 1000000));
   const expira = Date.now() + 5 * 60 * 1000;
   db.prepare(`INSERT INTO otps(telefono,codigo,expira,verificado,creado) VALUES(?,?,?,0,?)
     ON CONFLICT(telefono) DO UPDATE SET codigo=excluded.codigo, expira=excluded.expira, verificado=0, creado=excluded.creado`)
