@@ -1,5 +1,6 @@
 package com.solution_webs.taxixpress_chofer
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,10 +8,15 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -23,6 +29,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -57,6 +64,16 @@ class ServicioChofer : Service() {
     private val notificados = HashSet<String>()
     private val vistosAyuda = HashSet<Long>()
 
+    // Ubicación (para seguir reportando al backend aunque la app esté cerrada)
+    @Volatile private var ultimaUbic: Location? = null
+    private var lm: LocationManager? = null
+    private val oyenteUbic = object : LocationListener {
+        override fun onLocationChanged(l: Location) { ultimaUbic = l }
+        override fun onStatusChanged(p: String?, e: Int, x: Bundle?) {}
+        override fun onProviderEnabled(p: String) {}
+        override fun onProviderDisabled(p: String) {}
+    }
+
     // Burbuja flotante
     private var wm: WindowManager? = null
     private var burbuja: View? = null
@@ -82,9 +99,52 @@ class ServicioChofer : Service() {
         // aunque Android reinicie el proceso con la app cerrada.
         token = prefs().getString("token", null)
         base = prefs().getString("base", null)
-        startForeground(ID_ACTIVO, notifActivo())
+        try {
+            startForeground(ID_ACTIVO, notifActivo())
+        } catch (_: Exception) {
+            try { startForeground(ID_ACTIVO, notifActivo()) } catch (_: Exception) {}
+        }
         activo = true
         instancia = this
+        iniciarUbicacion()
+    }
+
+    // Empieza a escuchar el GPS para reenviarlo al backend en segundo plano.
+    private fun iniciarUbicacion() {
+        try {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+            lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            try { lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 5000L, 0f, oyenteUbic, Looper.getMainLooper()) } catch (_: Exception) {}
+            try { lm?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, oyenteUbic, Looper.getMainLooper()) } catch (_: Exception) {}
+        } catch (_: Exception) {}
+    }
+
+    // Envía la última ubicación al backend (/driver/pos) para que el cliente la vea al día.
+    private fun reportarUbicacion() {
+        val t = token ?: return
+        val b = base ?: return
+        if (prefs().getString("online", "1") == "0") return
+        val l = ultimaUbic ?: return
+        exec.execute {
+            try {
+                val c = URL("$b/driver/pos").openConnection() as HttpURLConnection
+                c.requestMethod = "POST"
+                c.setRequestProperty("Authorization", "Bearer $t")
+                c.setRequestProperty("Content-Type", "application/json")
+                c.doOutput = true
+                c.connectTimeout = 8000
+                c.readTimeout = 8000
+                val body = JSONObject().apply {
+                    put("lat", l.latitude)
+                    put("lng", l.longitude)
+                    if (l.hasBearing()) put("heading", l.bearing.toDouble())
+                }.toString()
+                c.outputStream.use { it.write(body.toByteArray()) }
+                c.responseCode
+                c.disconnect()
+            } catch (_: Exception) {
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -118,6 +178,7 @@ class ServicioChofer : Service() {
             revisarEstado()
             revisar()
             revisarAyudas()
+            reportarUbicacion()
             handler.postDelayed(this, 10000)
         }
     }
@@ -528,6 +589,8 @@ class ServicioChofer : Service() {
         activo = false
         instancia = null
         quitarBurbuja()
+        try { lm?.removeUpdates(oyenteUbic) } catch (_: Exception) {}
+        lm = null
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

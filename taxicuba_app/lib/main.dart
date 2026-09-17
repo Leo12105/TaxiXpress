@@ -216,6 +216,11 @@ class _HomeState extends State<Home> {
   int tab = 0;
   Timer? timerChequeo;
   Timer? timerDrivers;
+  Timer? timerMiPos; // sigue tu ubicación en vivo
+  bool _origenManual = false; // true si el usuario fijó el origen a mano
+  LatLng? _ultimoGeo; // última posición usada para geocodificar la dirección
+  LatLng? _miUbicacion; // mi posición real (para la flecha azul)
+  double _rumbo = -1; // rumbo (brújula) para la flecha de mi ubicación
   List<Map<String, dynamic>> choferesCercanos = [];
 
   @override
@@ -226,6 +231,30 @@ class _HomeState extends State<Home> {
     _disclosureUbicacion();
     cargarTarifas();
     timerDrivers = Timer.periodic(const Duration(seconds: 5), (_) => _cargarDrivers());
+    timerMiPos = Timer.periodic(const Duration(seconds: 3), (_) => _seguirMiPosicion());
+  }
+
+  /// Refresca tu ubicación en el mapa (punto azul + flecha) sin tocar el mapa.
+  Future<void> _seguirMiPosicion() async {
+    try {
+      final (p, h) = await Gps.posicionRapida();
+      if (!mounted) return;
+      _miUbicacion = p;
+      _rumbo = h;
+      // El origen sigue tu GPS solo si no lo fijaste a mano.
+      if (!_origenManual) {
+        final prev = store.origen;
+        if (prev == null || _haversine(prev, p) > 0.008) store.origen = p;
+      }
+      // Refresca la dirección mostrada al moverte lo suficiente.
+      final g = _ultimoGeo;
+      if (g == null || _haversine(g, p) > 0.25) {
+        _ultimoGeo = p;
+        final nombre = await Lugares.nombreDe(p);
+        if (mounted && !_origenManual) store.origenTxt = nombre;
+      }
+      store.update();
+    } catch (_) {}
   }
 
   // Aviso de uso de ubicación (una sola vez, antes del permiso del sistema).
@@ -255,6 +284,7 @@ class _HomeState extends State<Home> {
   void dispose() {
     timerDrivers?.cancel();
     timerChequeo?.cancel();
+    timerMiPos?.cancel();
     super.dispose();
   }
 
@@ -263,6 +293,7 @@ class _HomeState extends State<Home> {
     try {
       final p = await Gps.posicion();
       store.origen = p;
+      _miUbicacion = p;
       _moverMapa(p, 15);
       store.origenTxt = await Lugares.nombreDe(p);
       store.mensaje = 'Origen detectado. Elige tu destino.';
@@ -343,7 +374,9 @@ class _HomeState extends State<Home> {
     try {
       snack('Buscando GPS...');
       final p = await Gps.posicion();
+      _origenManual = false; // vuelve a seguir tu GPS en vivo
       store.origen = p;
+      _miUbicacion = p;
       _moverMapa(p, 15);
       store.origenTxt = await Lugares.nombreDe(p);
       store.mensaje = 'Origen = tu GPS. Ahora marca destino.';
@@ -373,6 +406,7 @@ class _HomeState extends State<Home> {
     LatLng centro = store.origen ?? Api.provincia.centro;
     final t = _mlCtrlAjuste?.cameraPosition?.target;
     if (t != null) centro = LatLng(t.latitude, t.longitude);
+    _origenManual = true; // el usuario fijó el origen a mano
     store.origen = centro;
     store.origenTxt = 'Buscando nombre...';
     setState(() => ajustandoOrigen = false);
@@ -718,6 +752,10 @@ class _HomeState extends State<Home> {
         await c.addImage('veh_$id', data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
       } catch (_) {}
     }
+    try {
+      final data = await rootBundle.load('assets/yo_azul.png');
+      await c.addImage('yo_azul', data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    } catch (_) {}
   }
 
   Future<void> _estiloListo() async {
@@ -739,7 +777,17 @@ class _HomeState extends State<Home> {
             geometry: store.ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
             lineColor: '#1565C0', lineWidth: 4));
       }
-      if (store.origen != null) {
+      // Mi ubicación: punto azul con flecha (rumbo de la brújula).
+      if (_miUbicacion != null) {
+        try {
+          await c.addSymbol(ml.SymbolOptions(
+              geometry: ml.LatLng(_miUbicacion!.latitude, _miUbicacion!.longitude),
+              iconImage: 'yo_azul', iconSize: 0.42,
+              iconRotate: _rumbo >= 0 ? _rumbo : 0));
+        } catch (_) {}
+      }
+      // Si fijaste el origen a mano, se marca aparte (verde).
+      if (_origenManual && store.origen != null) {
         await c.addCircle(ml.CircleOptions(
             geometry: ml.LatLng(store.origen!.latitude, store.origen!.longitude),
             circleRadius: 9, circleColor: '#2E7D32',
@@ -1223,11 +1271,13 @@ class _HomeState extends State<Home> {
             geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
             iconImage: 'veh_auto', iconSize: 0.8));
       }
-      if (store.origen != null) {
-        await c.addCircle(ml.CircleOptions(
-            geometry: ml.LatLng(store.origen!.latitude, store.origen!.longitude),
-            circleRadius: 9, circleColor: '#2E7D32',
-            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      if (_miUbicacion != null) {
+        try {
+          await c.addSymbol(ml.SymbolOptions(
+              geometry: ml.LatLng(_miUbicacion!.latitude, _miUbicacion!.longitude),
+              iconImage: 'yo_azul', iconSize: 0.42,
+              iconRotate: _rumbo >= 0 ? _rumbo : 0));
+        } catch (_) {}
       }
       if (store.destino != null) {
         await c.addCircle(ml.CircleOptions(

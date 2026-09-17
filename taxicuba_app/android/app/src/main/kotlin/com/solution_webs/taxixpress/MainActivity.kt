@@ -29,18 +29,61 @@ class MainActivity : FlutterActivity() {
         override fun onProviderDisabled(p: String) {}
     }
 
+    // Rumbo (brújula) para la flecha azul de "mi ubicación"
+    private var rumboActual = -1.0
+    private var sensorMgr: android.hardware.SensorManager? = null
+    private val sensorOyente = object : android.hardware.SensorEventListener {
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            try {
+                val r = FloatArray(9)
+                android.hardware.SensorManager.getRotationMatrixFromVector(r, e.values)
+                val o = FloatArray(3)
+                android.hardware.SensorManager.getOrientation(r, o)
+                var deg = Math.toDegrees(o[0].toDouble())
+                if (deg < 0) deg += 360.0
+                rumboActual = deg
+            } catch (_: Exception) {}
+        }
+        override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+    }
+
+    private fun iniciarSensores() {
+        if (sensorMgr != null) return
+        try {
+            val sm = getSystemService(Context.SENSOR_SERVICE) as android.hardware.SensorManager
+            val s = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ROTATION_VECTOR)
+            if (s != null) {
+                sm.registerListener(sensorOyente, s, android.hardware.SensorManager.SENSOR_DELAY_UI)
+                sensorMgr = sm
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Al volver al frente, Android pudo haber degradado o quitado el permiso
+        // de ubicación estando en segundo plano: re-registramos para recuperar GPS.
+        escuchando = false
+        iniciarEscucha()
+        iniciarSensores()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CANAL)
             .setMethodCallHandler { llamada, res ->
-                if (llamada.method == "posicion") {
-                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                        pendiente = res
-                        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ)
-                    } else {
-                        darPosicion(res)
+                when (llamada.method) {
+                    "posicion" -> {
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                            pendiente = res
+                            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ)
+                        } else {
+                            darPosicion(res)
+                        }
                     }
-                } else res.notImplemented()
+                    "posicionRapida" -> posicionRapida(res)
+                    else -> res.notImplemented()
+                }
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cu.taxicuba/telefono")
             .setMethodCallHandler { llamada, res ->
@@ -92,10 +135,60 @@ class MainActivity : FlutterActivity() {
         if (escuchando) return
         try {
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
-            try { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
+            try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
+            try { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
             escuchando = true
         } catch (_: Exception) {}
+    }
+
+    private fun enviarPos(res: MethodChannel.Result, u: Location?) {
+        if (u != null) {
+            // Rumbo de la brújula si está disponible; si no, el del GPS.
+            val rumbo = if (rumboActual >= 0) rumboActual else u.bearing.toDouble()
+            res.success(mapOf(
+                "lat" to u.latitude, "lng" to u.longitude,
+                "heading" to rumbo,
+                "edad" to (System.currentTimeMillis() - u.time)))
+        } else {
+            res.error("sin_fix", "sin posición aún", null)
+        }
+    }
+
+    // Devuelve una posición lo más fresca posible (para seguimiento continuo).
+    private fun posicionRapida(res: MethodChannel.Result) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            res.error("permiso", "GPS denegado", null)
+            return
+        }
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            try {
+                val l = lm.getLastKnownLocation(p)
+                if (l != null && (ultima == null || l.time > ultima!!.time)) ultima = l
+            } catch (_: Exception) {}
+        }
+        iniciarEscucha()
+        // Android 11+: pide una lectura NUEVA al GPS (evita quedarse con la cache).
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            val ya = java.util.concurrent.atomic.AtomicBoolean(false)
+            val ct = android.os.CancellationSignal()
+            try {
+                lm.getCurrentLocation(LocationManager.GPS_PROVIDER, ct, mainExecutor) { loc ->
+                    if (loc != null) ultima = loc
+                    if (ya.compareAndSet(false, true)) enviarPos(res, ultima)
+                }
+                android.os.Handler(Looper.getMainLooper()).postDelayed({
+                    if (ya.compareAndSet(false, true)) {
+                        try { ct.cancel() } catch (_: Exception) {}
+                        enviarPos(res, ultima)
+                    }
+                }, 4000)
+            } catch (_: Exception) {
+                if (ya.compareAndSet(false, true)) enviarPos(res, ultima)
+            }
+        } else {
+            enviarPos(res, ultima)
+        }
     }
 
     private fun darPosicion(res: MethodChannel.Result) {

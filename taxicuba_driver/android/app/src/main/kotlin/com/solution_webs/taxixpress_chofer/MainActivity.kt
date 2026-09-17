@@ -57,14 +57,18 @@ class MainActivity : FlutterActivity() {
         // ---- Ubicación ----
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CANAL)
             .setMethodCallHandler { llamada, res ->
-                if (llamada.method == "posicion") {
-                    if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                        pendiente = res
-                        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ)
-                    } else {
-                        darPosicion(res)
+                when (llamada.method) {
+                    "posicion" -> {
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                            pendiente = res
+                            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), REQ)
+                        } else {
+                            darPosicion(res)
+                        }
                     }
-                } else res.notImplemented()
+                    "posicionRapida" -> posicionRapida(res)
+                    else -> res.notImplemented()
+                }
             }
 
         // ---- Marcador telefónico ----
@@ -181,10 +185,39 @@ class MainActivity : FlutterActivity() {
         if (escuchando) return
         try {
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
-            try { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
+            try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
+            try { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
             escuchando = true
         } catch (_: Exception) {}
+    }
+
+    // Última ubicación conocida al instante (para el seguimiento continuo).
+    private fun posicionRapida(res: MethodChannel.Result) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            res.error("permiso", "GPS denegado", null)
+            return
+        }
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+                try {
+                    val l = lm.getLastKnownLocation(p)
+                    if (l != null && (ultima == null || l.time > ultima!!.time)) ultima = l
+                } catch (_: Exception) {}
+            }
+            iniciarEscucha()
+            val u = ultima
+            if (u != null) {
+                res.success(mapOf(
+                    "lat" to u.latitude, "lng" to u.longitude,
+                    "heading" to u.bearing.toDouble(),
+                    "edad" to (System.currentTimeMillis() - u.time)))
+            } else {
+                res.error("sin_fix", "sin posición aún", null)
+            }
+        } catch (e: Exception) {
+            res.error("gps", e.message, null)
+        }
     }
 
     private fun darPosicion(res: MethodChannel.Result) {

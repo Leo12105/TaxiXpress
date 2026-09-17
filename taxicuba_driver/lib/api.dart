@@ -267,6 +267,38 @@ class ApiChofer {
     return base + (j['url'] as String);
   }
 
+  // ---- Mi Garaje ----
+  static Future<List<Map<String, dynamic>>> vehiculos() async {
+    final r = await http.get(Uri.parse('$base/driver/vehiculos'), headers: headers());
+    if (r.statusCode != 200) return [];
+    return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  static Future<void> agregarVehiculo({
+      required String categoria, required String marca, required String modelo,
+      required String color, required String chapa,
+      required String foto, required String fotoMatricula}) async {
+    final req = http.MultipartRequest('POST', Uri.parse('$base/driver/vehiculos'));
+    if (token != null) req.headers['Authorization'] = 'Bearer $token';
+    req.fields['categoria'] = categoria;
+    req.fields['marca'] = marca;
+    req.fields['modelo'] = modelo;
+    req.fields['color'] = color;
+    req.fields['chapa'] = chapa;
+    req.files.add(await http.MultipartFile.fromPath('foto', foto));
+    req.files.add(await http.MultipartFile.fromPath('foto_matricula', fotoMatricula));
+    final resp = await req.send();
+    final j = json.decode(await resp.stream.bytesToString());
+    if (resp.statusCode != 200) throw j['error'] ?? 'error';
+  }
+
+  static Future<void> setVehiculoActivo(int id) async {
+    final r = await http.post(Uri.parse('$base/driver/vehiculo-activo'),
+        headers: headers(), body: json.encode({'id': id}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw j['error'] ?? 'error';
+  }
+
   static void conectar({required Function(Map) onNuevo, required Function(Map) onTomado}) {
     if (!usarSocket) return;
     socket?.disconnect();

@@ -98,6 +98,26 @@ class ApiAdmin {
         headers: headers(), body: json.encode({'driverId': id}));
   }
 
+  // ---- Mi Garaje: vehículos pendientes de aprobación ----
+  static Future<List<Map<String, dynamic>>> vehiculosPend() async {
+    final r = await http.get(Uri.parse('$base/admin/vehiculos'), headers: headers())
+        .timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw 'No autorizado';
+    return (json.decode(r.body) as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  static Future<void> aprobarVehiculo(int id) async {
+    await http.post(Uri.parse('$base/admin/vehiculo/aprobar'),
+        headers: headers(), body: json.encode({'id': id}));
+  }
+
+  static Future<void> rechazarVehiculo(int id, {String motivo = ''}) async {
+    await http.post(Uri.parse('$base/admin/vehiculo/rechazar'),
+        headers: headers(), body: json.encode({'id': id, 'motivo': motivo}));
+  }
+
   static Future<void> guardarTarifas(List<Map<String, dynamic>> tipos) async {
     await http.post(Uri.parse('$base/admin/tarifas'),
         headers: headers(), body: json.encode({'tipos': tipos}));

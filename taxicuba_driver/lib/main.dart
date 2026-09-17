@@ -751,7 +751,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
     });
     // Reporta mi posición cada 12 seg (para el mapa del cliente)
     Future.delayed(const Duration(seconds: 2), () => _reportarPos());
-    timerPos = Timer.periodic(const Duration(seconds: 6), (_) => _reportarPos());
+    timerPos = Timer.periodic(const Duration(seconds: 4), (_) => _reportarPos());
     _cargarAyuda();
     // Recupera el estado conectado/desconectado guardado (persiste aunque cierre la app)
     Sistema.getOnline().then((v) {
@@ -764,7 +764,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
 
   Future<void> _reportarPos() async {
     try {
-      final (p, h) = await Gps.posicionConDireccion();
+      final (p, h) = await Gps.posicionRapida();
       if (mounted) setState(() => miPos = p);
       ApiChofer.enviarPos(p.latitude, p.longitude, heading: h >= 0 ? h : null);
       _redibujarBusqueda();
@@ -1653,6 +1653,26 @@ class _PerfilChoferState extends State<PerfilChofer> {
                     child: const Text('Recargar')),
                 ])),
               const SizedBox(height: 12),
+              // Mi Garaje
+              InkWell(
+                onTap: () async {
+                  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MiGaraje()));
+                  try { final p = await ApiChofer.perfil(); if (mounted) setState(() => datos = p); } catch (_) {}
+                },
+                child: Container(width: double.infinity, padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: CM.navy.withOpacity(0.25), width: 1.5)),
+                  child: Row(children: [
+                    const Icon(Icons.garage, color: CM.navy, size: 28),
+                    const SizedBox(width: 12),
+                    const Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Mi Garaje', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: CM.navy)),
+                      Text('Gestiona tus vehículos y con cuál trabajas hoy', style: TextStyle(color: Colors.black54, fontSize: 12)),
+                    ])),
+                    const Icon(Icons.chevron_right, color: CM.navy),
+                  ])),
+              ),
+              const SizedBox(height: 12),
               // Mi tarifa según el tipo de vehículo
               Container(width: double.infinity, padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16),
@@ -1989,6 +2009,218 @@ class _SosButtonState extends State<_SosButton> {
                 style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)))),
         ])),
       ),
+    );
+  }
+}
+
+// ---------------- MI GARAJE ----------------
+String _nombreCat(String id) {
+  switch (id) {
+    case 'moto': return '🏍️ Moto';
+    case 'triciclo': return '🚲 Triciclo';
+    case 'confort': return '🚙 Confort';
+    case 'auto':
+    default: return '🚗 Carro';
+  }
+}
+
+class MiGaraje extends StatefulWidget {
+  const MiGaraje({super.key});
+  @override
+  State<MiGaraje> createState() => _MiGarajeState();
+}
+
+class _MiGarajeState extends State<MiGaraje> {
+  List<Map<String, dynamic>> vehiculos = [];
+  bool cargando = true;
+
+  @override
+  void initState() { super.initState(); _cargar(); }
+
+  Future<void> _cargar() async {
+    final v = await ApiChofer.vehiculos();
+    if (!mounted) return;
+    setState(() { vehiculos = v; cargando = false; });
+  }
+
+  String _url(String? u) => (u == null || u.isEmpty) ? '' : (u.startsWith('http') ? u : ApiChofer.base + u);
+
+  Future<void> _activar(Map<String, dynamic> v) async {
+    try {
+      await ApiChofer.setVehiculoActivo((v['id'] as num).toInt());
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ahora trabajas con ${_nombreCat((v['categoria'] ?? '').toString())}')));
+      await _cargar();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Mi Garaje'), backgroundColor: CM.navy, foregroundColor: Colors.white),
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: CM.gold, foregroundColor: CM.navy,
+        icon: const Icon(Icons.add),
+        label: const Text('Añadir vehículo'),
+        onPressed: () async {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AgregarVehiculo()));
+          _cargar();
+        }),
+      body: cargando
+          ? const Center(child: CircularProgressIndicator())
+          : vehiculos.isEmpty
+              ? const Center(child: Padding(padding: EdgeInsets.all(24),
+                  child: Text('No tienes vehículos. Toca "Añadir vehículo".', textAlign: TextAlign.center)))
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
+                  itemCount: vehiculos.length,
+                  itemBuilder: (_, i) {
+                    final v = vehiculos[i];
+                    final aprobado = (v['aprobado'] ?? 0) == 1;
+                    final rechazado = (v['rechazado'] ?? 0) == 1;
+                    final activo = (v['activo'] ?? 0) == 1;
+                    final foto = _url(v['foto']?.toString());
+                    final estado = rechazado ? 'Rechazado' : (aprobado ? (activo ? 'Activo' : 'Aprobado') : 'Pendiente');
+                    final colorEstado = rechazado ? Colors.red : (aprobado ? (activo ? Colors.green : Colors.blueGrey) : Colors.orange);
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: activo ? CM.gold : Colors.black12, width: activo ? 2 : 1)),
+                      child: Column(children: [
+                        Row(children: [
+                          ClipRRect(borderRadius: BorderRadius.circular(10),
+                            child: foto.isNotEmpty
+                                ? Image.network(foto, width: 84, height: 64, fit: BoxFit.cover)
+                                : Container(width: 84, height: 64, color: Colors.black12, child: const Icon(Icons.directions_car, size: 34))),
+                          const SizedBox(width: 12),
+                          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(_nombreCat((v['categoria'] ?? '').toString()),
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: CM.navy)),
+                            Text('${v['marca'] ?? ''} ${v['modelo'] ?? ''}'.trim(), style: const TextStyle(fontSize: 14)),
+                            Text('${v['color'] ?? ''} · ${v['chapa'] ?? ''}'.trim(), style: const TextStyle(color: Colors.black54, fontSize: 12)),
+                            const SizedBox(height: 4),
+                            Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(color: colorEstado.withOpacity(0.15), borderRadius: BorderRadius.circular(20)),
+                              child: Text(estado, style: TextStyle(color: colorEstado, fontWeight: FontWeight.bold, fontSize: 12))),
+                            if (rechazado && (v['motivo'] ?? '').toString().isNotEmpty)
+                              Padding(padding: const EdgeInsets.only(top: 4),
+                                  child: Text('Motivo: ${v['motivo']}', style: const TextStyle(color: Colors.red, fontSize: 12))),
+                          ])),
+                        ]),
+                        const SizedBox(height: 8),
+                        if (aprobado && !activo)
+                          SizedBox(width: double.infinity, child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white),
+                            onPressed: () => _activar(v),
+                            icon: const Icon(Icons.check_circle_outline),
+                            label: const Text('Trabajar con este'))),
+                        if (activo)
+                          const Row(children: [Icon(Icons.check_circle, color: Colors.green), SizedBox(width: 8),
+                              Text('Trabajando con este', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold))]),
+                      ]),
+                    );
+                  }),
+    );
+  }
+}
+
+class AgregarVehiculo extends StatefulWidget {
+  const AgregarVehiculo({super.key});
+  @override
+  State<AgregarVehiculo> createState() => _AgregarVehiculoState();
+}
+
+class _AgregarVehiculoState extends State<AgregarVehiculo> {
+  String categoria = 'auto';
+  final marca = TextEditingController(), modelo = TextEditingController(), color = TextEditingController(), chapa = TextEditingController();
+  String? foto, fotoMatricula;
+  bool enviando = false;
+
+  void _snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+
+  Future<void> _pick(String cual) async {
+    final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 1280, imageQuality: 80);
+    if (f == null) return;
+    setState(() {
+      if (cual == 'v') foto = f.path;
+      else fotoMatricula = f.path;
+    });
+  }
+
+  Future<void> _enviar() async {
+    if (marca.text.trim().isEmpty || modelo.text.trim().isEmpty || chapa.text.trim().isEmpty) {
+      _snack('Completa marca, modelo y matrícula'); return;
+    }
+    if (foto == null || fotoMatricula == null) {
+      _snack('La foto del vehículo y la de la matrícula son obligatorias'); return;
+    }
+    setState(() => enviando = true);
+    try {
+      await ApiChofer.agregarVehiculo(
+          categoria: categoria, marca: marca.text.trim(), modelo: modelo.text.trim(),
+          color: color.text.trim(), chapa: chapa.text.trim(),
+          foto: foto!, fotoMatricula: fotoMatricula!);
+      if (mounted) { _snack('Vehículo enviado. Espera la aprobación del admin.'); Navigator.pop(context); }
+    } catch (e) {
+      if (mounted) _snack('$e');
+    }
+    if (mounted) setState(() => enviando = false);
+  }
+
+  Widget _fotoBox(String etiqueta, String? path, String cual) {
+    return Expanded(child: InkWell(onTap: () => _pick(cual), child: Column(children: [
+      Container(height: 96, width: double.infinity,
+        decoration: BoxDecoration(border: Border.all(color: Colors.grey), borderRadius: BorderRadius.circular(10)),
+        child: path != null
+            ? ClipRRect(borderRadius: BorderRadius.circular(10), child: Image.file(File(path), fit: BoxFit.cover))
+            : const Icon(Icons.add_a_photo, size: 32)),
+      const SizedBox(height: 4),
+      Text(etiqueta, style: const TextStyle(fontSize: 12), textAlign: TextAlign.center),
+    ])));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Añadir vehículo'), backgroundColor: CM.navy, foregroundColor: Colors.white),
+      body: SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Tipo de vehículo *', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, children: ['auto', 'moto', 'triciclo', 'confort'].map((c) {
+          return ChoiceChip(label: Text(_nombreCat(c)), selected: categoria == c,
+              onSelected: (_) => setState(() => categoria = c));
+        }).toList()),
+        const SizedBox(height: 16),
+        TextField(controller: marca, decoration: const InputDecoration(labelText: 'Marca *', border: OutlineInputBorder())),
+        const SizedBox(height: 12),
+        TextField(controller: modelo, decoration: const InputDecoration(labelText: 'Modelo *', border: OutlineInputBorder())),
+        const SizedBox(height: 12),
+        TextField(controller: color, decoration: const InputDecoration(labelText: 'Color', border: OutlineInputBorder())),
+        const SizedBox(height: 12),
+        TextField(controller: chapa, textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(labelText: 'Número de matrícula *', border: OutlineInputBorder())),
+        const SizedBox(height: 16),
+        const Text('Fotos (obligatorias) *', style: TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Row(children: [
+          _fotoBox('Foto del vehículo', foto, 'v'),
+          const SizedBox(width: 8),
+          _fotoBox('Foto de la matrícula', fotoMatricula, 'm'),
+        ]),
+        const SizedBox(height: 20),
+        SizedBox(width: double.infinity, child: ElevatedButton(
+          style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white, padding: const EdgeInsets.all(14)),
+          onPressed: enviando ? null : _enviar,
+          child: enviando
+              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+              : const Text('ENVIAR SOLICITUD'))),
+        const SizedBox(height: 8),
+        const Text('El administrador revisará tu vehículo antes de que puedas usarlo.',
+            style: TextStyle(color: Colors.black54, fontSize: 12)),
+      ])),
     );
   }
 }

@@ -88,7 +88,23 @@ for (const sql of [
   'ALTER TABLE ayudas ADD COLUMN subtipo TEXT',
   'ALTER TABLE ayudas ADD COLUMN responden TEXT',
   `CREATE TABLE IF NOT EXISTS otps(telefono TEXT PRIMARY KEY, codigo TEXT, expira INTEGER, verificado INTEGER DEFAULT 0, creado INTEGER)`,
+  `CREATE TABLE IF NOT EXISTS vehiculos(id INTEGER PRIMARY KEY AUTOINCREMENT, driverId TEXT, categoria TEXT, marca TEXT, modelo TEXT, color TEXT, chapa TEXT, foto TEXT, foto_matricula TEXT, foto_chofer TEXT, aprobado INTEGER DEFAULT 0, rechazado INTEGER DEFAULT 0, motivo TEXT, activo INTEGER DEFAULT 0, creado INTEGER)`,
 ]) { try { db.exec(sql); } catch (_) {} }
+
+// Migración "Mi Garaje": cada chofer existente recibe su vehículo de inscripción
+// (ya aprobado y activo, porque el chofer ya fue aprobado por el admin).
+try {
+  const ds = db.prepare('SELECT id,categoria,marca,modelo,color,chapa,foto,foto_carro,foto_matricula FROM drivers').all();
+  const tiene = db.prepare('SELECT COUNT(*) n FROM vehiculos WHERE driverId=?');
+  const ins = db.prepare(`INSERT INTO vehiculos(driverId,categoria,marca,modelo,color,chapa,foto,foto_matricula,foto_chofer,aprobado,rechazado,activo,creado)
+    VALUES(?,?,?,?,?,?,?,?,?,1,0,?,?)`);
+  for (const d of ds) {
+    if (tiene.get(d.id).n > 0) continue;
+    if (!d.chapa && !d.marca && !d.modelo && !d.foto_carro) continue; // sin datos de vehículo
+    ins.run(d.id, d.categoria || 'auto', d.marca || '', d.modelo || '', d.color || '',
+      d.chapa || '', d.foto_carro || null, d.foto_matricula || null, d.foto || null, 1, Date.now());
+  }
+} catch (e) { console.error('migracion vehiculos:', e.message); }
 
 const app = express();
 app.use(cors());
@@ -109,6 +125,15 @@ function auth(req, res, next) {
   catch { return res.status(401).json({ error: 'token malo' }); }
 }
 const normTel = (t) => String(t || '').replace(/[\s\-().]/g, '');
+
+// Guarda un archivo subido en /fotos y devuelve su URL pública.
+function guardarFoto(f) {
+  if (!f) return null;
+  const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[f.mimetype] || '.jpg';
+  const final = f.filename + ext;
+  fs.renameSync(f.path, path.join('fotos', final));
+  return `/fotos/${final}`;
+}
 
 // Notificación a Telegram (choferes inscritos, etc.). No bloquea la respuesta.
 function notifyTelegram(text) {
@@ -423,6 +448,13 @@ app.post('/drivers/solicitud', fotosChofer, (req, res) => {
     db.prepare(`UPDATE drivers SET ${cols.map((c) => c + '=?').join(',')} WHERE id=?`)
       .run(...cols.map((c) => campos[c]), uid);
   }
+  // Crea el vehículo de inscripción en "Mi Garaje" (si el chofer aún no tiene ninguno).
+  const nv = db.prepare('SELECT COUNT(*) n FROM vehiculos WHERE driverId=?').get(uid).n;
+  if (nv === 0) {
+    db.prepare(`INSERT INTO vehiculos(driverId,categoria,marca,modelo,color,chapa,foto,foto_matricula,foto_chofer,aprobado,rechazado,activo,creado)
+      VALUES(?,?,?,?,?,?,?,?,?,1,0,1,?)`)
+      .run(uid, categoria, marca, modelo, color, chapa, fc, fm, fp, Date.now());
+  }
   res.json({ ok: true, uid, token: token(uid, 'chofer'), msg: 'Solicitud enviada. Espera aprobación del admin.' });
   notifyTelegram(
     `🚕 Nueva solicitud de chofer\n` +
@@ -504,6 +536,69 @@ app.post('/driver/online', auth, (req, res) => {
   const on = (req.body && (req.body.online === true || req.body.online === 1)) ? 1 : 0;
   db.prepare('UPDATE drivers SET online=?, actualizado=? WHERE id=?').run(on, Date.now(), req.u.uid);
   res.json({ ok: true, online: on });
+});
+
+// ---- Mi Garaje: vehículos del chofer ----
+const CATS_VEHICULO = ['moto', 'triciclo', 'auto', 'confort'];
+const fotosVehiculo = subir.fields([
+  { name: 'foto', maxCount: 1 },
+  { name: 'foto_matricula', maxCount: 1 },
+  { name: 'foto_chofer', maxCount: 1 },
+]);
+
+// Copia la categoría/datos del vehículo activo a la tabla drivers (compatibilidad).
+function sincronizarChofer(driverId) {
+  const v = db.prepare('SELECT * FROM vehiculos WHERE driverId=? AND activo=1 AND aprobado=1 AND COALESCE(rechazado,0)=0 LIMIT 1').get(driverId);
+  if (!v) return;
+  db.prepare(`UPDATE drivers SET categoria=?, carro=?, chapa=?, marca=?, modelo=?, color=?, foto_carro=?, foto_matricula=?, actualizado=? WHERE id=?`)
+    .run(v.categoria, `${v.marca || ''} ${v.modelo || ''}`.trim(), v.chapa || '', v.marca || '', v.modelo || '',
+      v.color || '', v.foto || null, v.foto_matricula || null, Date.now(), driverId);
+}
+
+app.get('/driver/vehiculos', auth, (req, res) => {
+  const rows = db.prepare(`SELECT id,categoria,marca,modelo,color,chapa,foto,foto_matricula,foto_chofer,
+      COALESCE(aprobado,0) as aprobado, COALESCE(rechazado,0) as rechazado, motivo, COALESCE(activo,0) as activo
+    FROM vehiculos WHERE driverId=? ORDER BY creado DESC`).all(req.u.uid);
+  res.json(rows);
+});
+
+app.post('/driver/vehiculos', auth, fotosVehiculo, (req, res) => {
+  const categoria = String(req.body.categoria || '').trim();
+  const marca = String(req.body.marca || '').trim();
+  const modelo = String(req.body.modelo || '').trim();
+  const color = String(req.body.color || '').trim();
+  const chapa = String(req.body.chapa || '').trim();
+  if (!CATS_VEHICULO.includes(categoria)) return res.status(400).json({ error: 'Tipo de vehículo inválido' });
+  if (!marca || !modelo || !chapa) return res.status(400).json({ error: 'Completa marca, modelo y matrícula' });
+  const foto = guardarFoto(req.files && req.files.foto ? req.files.foto[0] : null);
+  const fotoMatricula = guardarFoto(req.files && req.files.foto_matricula ? req.files.foto_matricula[0] : null);
+  const fotoChofer = guardarFoto(req.files && req.files.foto_chofer ? req.files.foto_chofer[0] : null);
+  if (!foto || !fotoMatricula)
+    return res.status(400).json({ error: 'Faltan fotos: la del vehículo y la de la matrícula son obligatorias' });
+  const r = db.prepare(`INSERT INTO vehiculos(driverId,categoria,marca,modelo,color,chapa,foto,foto_matricula,foto_chofer,aprobado,rechazado,activo,creado)
+    VALUES(?,?,?,?,?,?,?,?,?,0,0,0,?)`)
+    .run(req.u.uid, categoria, marca, modelo, color, chapa, foto, fotoMatricula, fotoChofer, Date.now());
+  const d = db.prepare('SELECT nombre,telefono FROM drivers WHERE id=?').get(req.u.uid);
+  notifyTelegram(
+    `🚗 Nueva solicitud de vehículo\n` +
+    `👤 ${d ? d.nombre : ''}\n` +
+    `📞 ${d ? d.telefono : ''}\n` +
+    `🏷 ${categoria}\n` +
+    `🚙 ${marca} ${modelo} (${color})\n` +
+    `🔖 Chapa: ${chapa}`);
+  res.json({ ok: true, id: r.lastInsertRowid, msg: 'Vehículo enviado. Espera aprobación del admin.' });
+});
+
+// Elige con qué vehículo trabajar (debe estar aprobado)
+app.post('/driver/vehiculo-activo', auth, (req, res) => {
+  const id = req.body && req.body.id;
+  const v = db.prepare('SELECT * FROM vehiculos WHERE id=? AND driverId=?').get(id, req.u.uid);
+  if (!v) return res.status(404).json({ error: 'vehículo no existe' });
+  if (!v.aprobado || v.rechazado) return res.status(403).json({ error: 'Ese vehículo aún no está aprobado' });
+  db.prepare('UPDATE vehiculos SET activo=0 WHERE driverId=?').run(req.u.uid);
+  db.prepare('UPDATE vehiculos SET activo=1 WHERE id=?').run(id);
+  sincronizarChofer(req.u.uid);
+  res.json({ ok: true, categoria: v.categoria });
 });
 
 // ---- Ayuda en la vía entre choferes ----
@@ -594,9 +689,11 @@ app.post('/cuenta/eliminar', auth, (req, res) => {
 
 // Choferes disponibles cerca (para el mapa del cliente)
 app.get('/drivers-cerca', auth, (req, res) => {
-  const hace = Date.now() - 5 * 60 * 1000; // posición de los últimos 5 min
-  const rows = db.prepare(`SELECT id, nombre, categoria, lat, lng, COALESCE(bearing,-1) as bearing FROM drivers
-    WHERE aprobado=1 AND online=1 AND lat IS NOT NULL AND lng IS NOT NULL AND actualizado > ?
+  const hace = Date.now() - 90 * 1000; // posición de los últimos 90 s (evita choferes "congelados")
+  const rows = db.prepare(`SELECT d.id, d.nombre, COALESCE(v.categoria, d.categoria) as categoria, d.lat, d.lng, COALESCE(d.bearing,-1) as bearing
+    FROM drivers d
+    LEFT JOIN vehiculos v ON v.driverId=d.id AND v.activo=1 AND v.aprobado=1 AND COALESCE(v.rechazado,0)=0
+    WHERE d.aprobado=1 AND d.online=1 AND d.lat IS NOT NULL AND d.lng IS NOT NULL AND d.actualizado > ?
     LIMIT 100`).all(hace);
   res.json(rows);
 });
@@ -617,9 +714,12 @@ app.get('/trips/buscando', auth, (req, res) => {
   if (!d.online) return res.json([]);
   // Si no llega al mínimo, no ve ninguna carrera (debe recargar).
   if (saldo < saldoMin) return res.json([]);
+  // La categoría es la del vehículo ACTIVO del garaje (si tenía uno activo aprobado).
+  const vAct = db.prepare('SELECT categoria FROM vehiculos WHERE driverId=? AND activo=1 AND aprobado=1 AND COALESCE(rechazado,0)=0 LIMIT 1').get(req.u.uid);
+  const categoria = (vAct && vAct.categoria) || d.categoria;
   let rows;
-  if (d.categoria) {
-    rows = db.prepare("SELECT * FROM trips WHERE status='buscando' AND vehiculo=? ORDER BY creado DESC LIMIT 30").all(d.categoria);
+  if (categoria) {
+    rows = db.prepare("SELECT * FROM trips WHERE status='buscando' AND vehiculo=? ORDER BY creado DESC LIMIT 30").all(categoria);
   } else {
     rows = db.prepare("SELECT * FROM trips WHERE status='buscando' ORDER BY creado DESC LIMIT 30").all();
   }
@@ -639,8 +739,10 @@ app.post('/trips/:id/aceptar', auth, (req, res) => {
   if (!d.aprobado) return res.status(403).json({ error: 'chofer no aprobado' });
   const t = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
   if (!t || (t.status !== 'buscando' && t.status !== 'ofrecido')) return res.status(409).json({ error: 'viaje no disponible' });
-  if (d.categoria && t.vehiculo && d.categoria !== t.vehiculo)
-    return res.status(409).json({ error: 'el cliente pidió ' + t.vehiculo + ', tú eres ' + d.categoria });
+  const vAct = db.prepare('SELECT categoria FROM vehiculos WHERE driverId=? AND activo=1 AND aprobado=1 AND COALESCE(rechazado,0)=0 LIMIT 1').get(req.u.uid);
+  const categoria = (vAct && vAct.categoria) || d.categoria;
+  if (categoria && t.vehiculo && categoria !== t.vehiculo)
+    return res.status(409).json({ error: 'el cliente pidió ' + t.vehiculo + ', tú eres ' + categoria });
   db.prepare(`UPDATE trips SET status='ofrecido',driverId=?,driverNombre=?,carro=?,chapa=?,driverTelefono=? WHERE id=?`)
     .run(d.id, d.nombre, d.carro, d.chapa, d.telefono, t.id);
   const up = db.prepare('SELECT * FROM trips WHERE id=?').get(t.id);
@@ -1000,6 +1102,38 @@ app.get('/admin/choferes-pend', (req, res) => {
     FROM drivers WHERE COALESCE(aprobado,0)=0 AND COALESCE(rechazado,0)=0
     ORDER BY actualizado DESC`).all();
   res.json({ count: rows.length, ultimo: rows[0] || null });
+});
+
+// Admin: vehículos ("Mi Garaje") pendientes de aprobación
+app.get('/admin/vehiculos', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const rows = db.prepare(`SELECT v.*, d.nombre as driverNombre, d.telefono as driverTelefono
+    FROM vehiculos v LEFT JOIN drivers d ON d.id=v.driverId
+    WHERE COALESCE(v.aprobado,0)=0 AND COALESCE(v.rechazado,0)=0 ORDER BY v.creado DESC LIMIT 100`).all();
+  res.json(rows);
+});
+app.get('/admin/vehiculos-pend', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const rows = db.prepare(`SELECT v.id, v.categoria, v.marca, v.modelo, v.creado, d.nombre as driverNombre
+    FROM vehiculos v LEFT JOIN drivers d ON d.id=v.driverId
+    WHERE COALESCE(v.aprobado,0)=0 AND COALESCE(v.rechazado,0)=0 ORDER BY v.creado DESC`).all();
+  res.json({ count: rows.length, ultimo: rows[0] || null });
+});
+app.post('/admin/vehiculo/aprobar', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const v = db.prepare('SELECT * FROM vehiculos WHERE id=?').get(req.body.id);
+  if (!v) return res.status(404).json({ error: 'no existe' });
+  db.prepare('UPDATE vehiculos SET aprobado=1, rechazado=0, motivo=NULL WHERE id=?').run(v.id);
+  // Si el chofer no tiene un vehículo activo, este queda como activo.
+  const act = db.prepare('SELECT COUNT(*) n FROM vehiculos WHERE driverId=? AND activo=1 AND aprobado=1 AND COALESCE(rechazado,0)=0').get(v.driverId).n;
+  if (!act) { db.prepare('UPDATE vehiculos SET activo=1 WHERE id=?').run(v.id); sincronizarChofer(v.driverId); }
+  res.json({ ok: true });
+});
+app.post('/admin/vehiculo/rechazar', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const motivo = String(req.body.motivo || '').trim();
+  db.prepare('UPDATE vehiculos SET aprobado=0, rechazado=1, activo=0, motivo=? WHERE id=?').run(motivo || null, req.body.id);
+  res.json({ ok: true });
 });
 app.post('/admin/recarga/aprobar', (req, res) => {
   if (!esAdmin(req, res)) return;

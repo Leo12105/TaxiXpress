@@ -190,7 +190,7 @@ class _PanelAdminState extends State<PanelAdmin> {
       ),
       body: IndexedStack(
         index: tab,
-        children: const [TabChoferes(), TabTarifas(), TabViajes(), TabComisiones()],
+        children: const [TabChoferes(), TabVehiculos(), TabTarifas(), TabViajes(), TabComisiones()],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
@@ -198,6 +198,7 @@ class _PanelAdminState extends State<PanelAdmin> {
         indicatorColor: gold.withOpacity(0.28),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Choferes'),
+          NavigationDestination(icon: Icon(Icons.garage_outlined), selectedIcon: Icon(Icons.garage), label: 'Garaje'),
           NavigationDestination(icon: Icon(Icons.price_change_outlined), selectedIcon: Icon(Icons.price_change), label: 'Tarifas'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Viajes'),
           NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'Comisiones'),
@@ -446,6 +447,114 @@ class DetalleChofer extends StatelessWidget {
         const SizedBox(height: 20),
       ]),
     );
+  }
+}
+
+// ---------------- GARAJE (vehículos pendientes) ----------------
+class TabVehiculos extends StatefulWidget {
+  const TabVehiculos({super.key});
+  @override
+  State<TabVehiculos> createState() => _TabVehiculosState();
+}
+
+class _TabVehiculosState extends State<TabVehiculos> {
+  List<Map<String, dynamic>>? lista;
+  String? error;
+  Timer? timer;
+
+  static const _cats = {'moto': '🏍️ Moto', 'triciclo': '🚲 Triciclo', 'auto': '🚗 Carro', 'confort': '🚙 Confort'};
+
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+    timer = Timer.periodic(const Duration(seconds: 8), (_) => _cargar());
+  }
+
+  @override
+  void dispose() { timer?.cancel(); super.dispose(); }
+
+  Future<void> _cargar() async {
+    try {
+      final d = await ApiAdmin.vehiculosPend();
+      if (mounted) setState(() { lista = d; error = null; });
+    } catch (e) {
+      if (mounted) setState(() => error = '$e');
+    }
+  }
+
+  Future<void> _accion(Future<void> f) async { await f; _cargar(); }
+
+  Future<void> _rechazar(int id) async {
+    final c = TextEditingController();
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Rechazar vehículo'),
+      content: TextField(controller: c, decoration: const InputDecoration(labelText: 'Motivo (opcional)')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(context, true), child: const Text('Rechazar')),
+      ]));
+    if (ok == true) await _accion(ApiAdmin.rechazarVehiculo(id, motivo: c.text.trim()));
+  }
+
+  Widget _foto(String etiqueta, String? u) {
+    final url = urlFoto(u);
+    return Expanded(child: Column(children: [
+      Text(etiqueta, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+      const SizedBox(height: 4),
+      Container(height: 96,
+        decoration: BoxDecoration(border: Border.all(color: Colors.black12), borderRadius: BorderRadius.circular(8)),
+        child: url.isNotEmpty
+            ? ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.network(url, fit: BoxFit.cover, width: double.infinity))
+            : const Icon(Icons.image_not_supported)),
+    ]));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (lista == null && error == null) return const Center(child: CircularProgressIndicator());
+    if (error != null) return _ErrorVista(msg: error!, onReintentar: _cargar);
+    if (lista!.isEmpty) return const Center(child: Text('No hay vehículos pendientes de aprobación.'));
+    return RefreshIndicator(onRefresh: _cargar, child: ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: lista!.length,
+      itemBuilder: (_, i) {
+        final v = lista![i];
+        final cat = _cats[(v['categoria'] ?? '').toString()] ?? (v['categoria'] ?? '').toString();
+        return Card(margin: const EdgeInsets.only(bottom: 12),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${v['driverNombre'] ?? ''}  •  ${v['driverTelefono'] ?? ''}',
+                style: const TextStyle(fontWeight: FontWeight.bold, color: navy)),
+            const SizedBox(height: 4),
+            Text('$cat  ·  ${v['marca'] ?? ''} ${v['modelo'] ?? ''}  ·  ${v['color'] ?? ''}  ·  ${v['chapa'] ?? ''}',
+                style: const TextStyle(fontSize: 14)),
+            const SizedBox(height: 10),
+            Row(children: [
+              _foto('Vehículo', v['foto']?.toString()),
+              const SizedBox(width: 8),
+              _foto('Matrícula', v['foto_matricula']?.toString()),
+              if ((v['foto_chofer'] ?? '').toString().isNotEmpty) ...[
+                const SizedBox(width: 8),
+                _foto('Chofer', v['foto_chofer']?.toString()),
+              ],
+            ]),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+                onPressed: () => _accion(ApiAdmin.aprobarVehiculo((v['id'] as num).toInt())),
+                icon: const Icon(Icons.check), label: const Text('Aprobar'))),
+              const SizedBox(width: 8),
+              Expanded(child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
+                onPressed: () => _rechazar((v['id'] as num).toInt()),
+                icon: const Icon(Icons.close), label: const Text('Rechazar'))),
+            ]),
+          ])),
+        );
+      }));
   }
 }
 

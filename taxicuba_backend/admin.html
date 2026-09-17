@@ -160,6 +160,7 @@
 
     <div class="tabs">
       <div class="tab on" data-sec="secChoferes" onclick="tab(this)">👤 Choferes</div>
+      <div class="tab" data-sec="secGaraje" onclick="tab(this)">🚗 Garaje</div>
       <div class="tab" data-sec="secTarifas" onclick="tab(this)">💰 Tarifas</div>
       <div class="tab" data-sec="secViajes" onclick="tab(this)">🧾 Viajes</div>
       <div class="tab" data-sec="secComisiones" onclick="tab(this)">🪙 Comisiones</div>
@@ -173,6 +174,11 @@
         <button id="tTodos" onclick="filtro('todos')">Todos</button>
       </div>
       <div class="card"><div id="drivers" class="empty">Cargando...</div></div>
+    </div>
+
+    <!-- GARAJE -->
+    <div class="sec" id="secGaraje">
+      <div class="card"><div id="vehiculos" class="empty">Cargando...</div></div>
     </div>
 
     <!-- TARIFAS -->
@@ -395,6 +401,12 @@
       }
     }catch(e){}
 
+    // Garaje (vehículos pendientes)
+    try{
+      const g = await fetch('admin/vehiculos',{headers:headers()}).then(r=>r.json());
+      pintarVehiculos(Array.isArray(g)?g:[]);
+    }catch(e){}
+
     // Viajes
     try{
       const v = await fetch('admin/trips',{headers:headers()}).then(r=>r.json());
@@ -530,6 +542,37 @@
   async function eliminar(id){
     if(!confirm('¿Eliminar definitivamente a este chofer? Se borra su perfil de la base de datos.')) return;
     await fetch('admin/eliminar',{method:'POST',headers:headers(),body:JSON.stringify({driverId:id})});
+    cargar();
+  }
+
+  // ---- Garaje: vehículos pendientes de aprobación ----
+  function pintarVehiculos(lista){
+    const cont = $('vehiculos');
+    const cat = {moto:'🏍️ Moto',triciclo:'🚲 Triciclo',auto:'🚗 Carro',confort:'🚙 Confort'};
+    if(!lista.length){ cont.innerHTML = '<div class="empty">No hay vehículos pendientes de aprobación.</div>'; return; }
+    cont.innerHTML = lista.map(v=>{
+      const f = u => u ? `<a href="${fotoUrl(u)}" target="_blank"><img class="thumb" src="${fotoUrl(u)}"></a>` : '—';
+      return `<div style="border:1px solid #eee;border-radius:12px;padding:12px;margin-bottom:12px">
+        <div><b>${v.driverNombre||v.driverId}</b> <small>${v.driverTelefono||''}</small></div>
+        <div style="margin:4px 0">${cat[v.categoria]||v.categoria} · <b>${v.marca||''} ${v.modelo||''}</b> · ${v.color||''} · ${v.chapa||''}</div>
+        <div style="display:flex;gap:8px;margin:8px 0">
+          <div><small>Vehículo</small><br>${f(v.foto)}</div>
+          <div><small>Matrícula</small><br>${f(v.foto_matricula)}</div>
+          ${v.foto_chofer ? `<div><small>Chofer</small><br>${f(v.foto_chofer)}</div>` : ''}
+        </div>
+        <button class="btn btn-green" onclick="aprobarVehiculo(${v.id})">Aprobar</button>
+        <button class="btn btn-red" onclick="rechazarVehiculo(${v.id})">Rechazar</button>
+      </div>`;
+    }).join('');
+  }
+  async function aprobarVehiculo(id){
+    await fetch('admin/vehiculo/aprobar',{method:'POST',headers:headers(),body:JSON.stringify({id:id})});
+    cargar();
+  }
+  async function rechazarVehiculo(id){
+    const motivo = prompt('Motivo del rechazo (se le mostrará al chofer):','');
+    if(motivo===null) return;
+    await fetch('admin/vehiculo/rechazar',{method:'POST',headers:headers(),body:JSON.stringify({id:id,motivo:motivo.trim()})});
     cargar();
   }
   function pintarTarifas(tipos){
