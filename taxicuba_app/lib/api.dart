@@ -69,7 +69,7 @@ class Api {
   static Map<String, String> headers() =>
       {'Content-Type': 'application/json', if (token != null) 'Authorization': 'Bearer $token'};
 
-  // Entrada cliente SIN código: solo nombre + teléfono
+  // Entrada cliente (nombre + teléfono). El backend exige el teléfono verificado.
   static Future<void> entrar({required String nombre, required String telefono}) async {
     final r = await http.post(Uri.parse('$base/auth/cliente'),
         headers: headers(),
@@ -77,6 +77,24 @@ class Api {
     final j = json.decode(r.body);
     if (r.statusCode != 200) throw j['error'] ?? 'error';
     await guardarToken(j['token']);
+  }
+
+  // Envía el código de verificación por SMS al teléfono.
+  static Future<void> enviarOtp(String telefono) async {
+    final r = await http.post(Uri.parse('$base/otp/enviar'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({'telefono': telefono}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw (j['error'] ?? 'no se pudo enviar el SMS');
+  }
+
+  // Comprueba el código recibido por SMS.
+  static Future<void> verificarOtp(String telefono, String codigo) async {
+    final r = await http.post(Uri.parse('$base/otp/verificar'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({'telefono': telefono, 'codigo': codigo}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw (j['error'] ?? 'código incorrecto');
   }
 
   static Future<Map<String, dynamic>> tarifas() async {

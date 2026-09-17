@@ -100,14 +100,27 @@ Nuevos hallazgos corregidos en esta revisión:
 | Node escuchaba en `0.0.0.0` (3000/3001) | Media | **Corregido** (solo `127.0.0.1`; el acceso va por el proxy) |
 | Permisos de `server.js`/`admin.html` en 664 | Baja | **Corregido** (640) |
 
+### Segunda ronda (2026-09-17, tarde)
+
+| # | Hallazgo | Estado |
+|---|---|---|
+| H1 | Cliente entra solo con nombre+teléfono | **Implementado** (OTP de clientes; se activa con `requiere_otp_cliente=1` cuando la app nueva esté en Play) |
+| B2 | JWT de 60 días sin revocación | **Corregido** (30 días + `token_version` para revocar sesiones) |
+| M7 | App admin firmada con clave de debug | **Corregido** (keystore propia; la app admin se reinstala) |
+| M8 | `allowBackup` por defecto | **Corregido** (`allowBackup=false` en cliente, chofer y admin) |
+| M9 | Auto-actualizador sin verificar firma | **Corregido** en la app admin (comprueba el certificado del APK descargado) |
+| B4/B5 | `/perfil` editaba vehículo y teléfono | **Corregido** (solo permite cambiar el nombre) |
+| B3 | `npm audit` | **Parcial** (`npm audit fix`: bajó de 4 a 2; quedan 2 de `uuid` vía Google Login que requieren `--force`) |
+| — | Node escuchaba en `0.0.0.0` | **Corregido** (solo `127.0.0.1`) ya aplicado |
+| — | Proxy PHP no reenviaba IP real | **Corregido** (`X-Real-IP` para el limitador) |
+
 Pendientes conocidos:
-- **H1** OTP para clientes (decisión de producto; hoy el cliente entra solo con nombre+teléfono).
+- **H1** queda **apagado** hasta publicar la app nueva (interruptor `requiere_otp_cliente`).
 - **M1** `/fotos` público (requiere que las apps envíen token al pedir imágenes).
-- **M2** clave admin en query al descargar el APK del panel.
-- **L3** la app admin sigue firmada con la clave de debug.
-- **L5** JWT de 60 días sin revocación.
-- **L6** `npm audit fix` (4 moderadas).
-- `allowBackup` de las apps y verificación de firma del auto-actualizador.
+- **M2** clave admin en query al descargar el APK del panel (se mantiene para no romper la actualización de la app admin).
+- **M9** el chofer: su auto-actualizador no está enganchado; se actualiza por Play.
+- **A5** phpMyAdmin expuesto: **requiere root/sudo** (el usuario `leo` no tiene); se resuelve con `auth_basic`/IP en `/etc/nginx/conf.d/phpmyadmin.inc`.
+- **H3** la clave admin se mantiene como decisión del usuario.
 
 ## Cómo reportar vulnerabilidades
 

@@ -89,6 +89,8 @@ for (const sql of [
   'ALTER TABLE ayudas ADD COLUMN responden TEXT',
   `CREATE TABLE IF NOT EXISTS otps(telefono TEXT PRIMARY KEY, codigo TEXT, expira INTEGER, verificado INTEGER DEFAULT 0, creado INTEGER)`,
   `CREATE TABLE IF NOT EXISTS vehiculos(id INTEGER PRIMARY KEY AUTOINCREMENT, driverId TEXT, categoria TEXT, marca TEXT, modelo TEXT, color TEXT, chapa TEXT, foto TEXT, foto_matricula TEXT, foto_chofer TEXT, aprobado INTEGER DEFAULT 0, rechazado INTEGER DEFAULT 0, motivo TEXT, activo INTEGER DEFAULT 0, creado INTEGER)`,
+  'ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 0',
+  'ALTER TABLE drivers ADD COLUMN token_version INTEGER DEFAULT 0',
 ]) { try { db.exec(sql); } catch (_) {} }
 
 // Migración "Mi Garaje": cada chofer existente recibe su vehículo de inscripción
@@ -146,13 +148,25 @@ const subir = multer({ dest: 'fotos/', limits: { fileSize: 5 * 1024 * 1024 } });
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 
-function token(uid, rol) { return jwt.sign({ uid, rol }, JWT_SECRET, { expiresIn: '60d' }); }
+// Versión de token del usuario (para poder revocar sesiones).
+function versionToken(uid) {
+  try {
+    const r = db.prepare('SELECT COALESCE(token_version,0) AS v FROM users WHERE id=?').get(uid)
+      || db.prepare('SELECT COALESCE(token_version,0) AS v FROM drivers WHERE id=?').get(uid);
+    return r ? r.v : 0;
+  } catch (_) { return 0; }
+}
+function token(uid, rol) { return jwt.sign({ uid, rol, tv: versionToken(uid) }, JWT_SECRET, { expiresIn: '30d' }); }
 function auth(req, res, next) {
   const h = req.headers.authorization || '';
   const t = h.startsWith('Bearer ') ? h.slice(7) : null;
   if (!t) return res.status(401).json({ error: 'sin token' });
-  try { req.u = jwt.verify(t, JWT_SECRET); next(); }
-  catch { return res.status(401).json({ error: 'token malo' }); }
+  try {
+    const p = jwt.verify(t, JWT_SECRET);
+    // Si se revocó la sesión (token_version cambió), el token deja de valer.
+    if ((p.tv || 0) !== versionToken(p.uid)) return res.status(401).json({ error: 'sesión cerrada, vuelve a entrar' });
+    req.u = p; next();
+  } catch { return res.status(401).json({ error: 'token malo' }); }
 }
 const normTel = (t) => String(t || '').replace(/[\s\-().]/g, '');
 
@@ -209,6 +223,9 @@ app.post('/auth/phone/verificar', limitar(15, 10 * 60 * 1000, (r) => normTel(r.b
   if (!o || o.code !== String(code || '').trim() || Date.now() > o.exp)
     return res.status(401).json({ error: 'código malo o vencido. Pide uno nuevo.' });
   db.prepare('DELETE FROM otp WHERE telefono=?').run(telefono);
+  // Registra la verificación también en la tabla `otps` (usada por telefonoVerificado).
+  db.prepare('INSERT INTO otps(telefono,codigo,expira,verificado,creado) VALUES(?,?,?,1,?) ON CONFLICT(telefono) DO UPDATE SET verificado=1,expira=excluded.expira')
+    .run(telefono, o.code, Date.now() + 60 * 60 * 1000, Date.now());
   const uid = 't_' + telefono.replace(/\D/g, '');
   if (rol === 'chofer') {
     db.prepare(`INSERT INTO users(id,nombre,email,foto,telefono,rol,creado) VALUES(?,?,null,null,?,'chofer',?)
@@ -383,6 +400,10 @@ app.post('/auth/cliente', limitar(20, 60 * 60 * 1000, (r) => normTel(r.body && r
   const telefono = normTel(req.body.telefono);
   const nombre = String(req.body.nombre || telefono || 'Cliente').trim();
   if (!telefono) return res.status(400).json({ error: 'falta telefono' });
+  // Exigir teléfono verificado por SMS cuando el interruptor esté encendido
+  // (así no se corta el acceso a las apps viejas mientras se publica la nueva).
+  if (cfg('requiere_otp_cliente', '0') === '1' && !telefonoVerificado(telefono))
+    return res.status(401).json({ error: 'Verifica tu teléfono con el código SMS antes de entrar.', requiere_otp: true });
   const uid = 't_' + telefono.replace(/\D/g, '');
   db.prepare(`INSERT INTO users(id,nombre,telefono,rol,creado) VALUES(?,?,?,'cliente',?)
     ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre,telefono=excluded.telefono`)
@@ -977,16 +998,14 @@ app.get('/perfil', auth, (req, res) => {
   res.json({ user: u, driver: extra });
 });
 
-// Editar perfil
+// Editar perfil: solo el nombre. El vehículo se gestiona en "Mi Garaje" y el
+// teléfono es la identidad de la cuenta (no se cambia sin re-verificar).
 app.put('/perfil', auth, (req, res) => {
-  const { nombre, carro, chapa, telefono } = req.body;
-  if (nombre) db.prepare('UPDATE users SET nombre=? WHERE id=?').run(nombre, req.u.uid);
-  if (telefono) db.prepare('UPDATE users SET telefono=? WHERE id=?').run(telefono, req.u.uid);
-  if (req.u.rol === 'chofer') {
-    if (nombre) db.prepare('UPDATE drivers SET nombre=? WHERE id=?').run(nombre, req.u.uid);
-    if (carro) db.prepare('UPDATE drivers SET carro=? WHERE id=?').run(carro, req.u.uid);
-    if (chapa) db.prepare('UPDATE drivers SET chapa=? WHERE id=?').run(chapa, req.u.uid);
-    if (telefono) db.prepare('UPDATE drivers SET telefono=? WHERE id=?').run(telefono, req.u.uid);
+  const { nombre } = req.body;
+  const n = String(nombre || '').trim().slice(0, 60);
+  if (n) {
+    db.prepare('UPDATE users SET nombre=? WHERE id=?').run(n, req.u.uid);
+    if (req.u.rol === 'chofer') db.prepare('UPDATE drivers SET nombre=? WHERE id=?').run(n, req.u.uid);
   }
   res.json({ ok: true });
 });

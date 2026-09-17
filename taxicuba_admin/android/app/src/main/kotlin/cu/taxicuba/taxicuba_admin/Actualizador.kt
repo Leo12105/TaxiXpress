@@ -40,6 +40,21 @@ object Actualizador {
         "0"
     }
 
+    private fun sha256(b: ByteArray): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+
+    private fun firmaDe(ctx: Context, archivo: File): String? = try {
+        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        val info = ctx.packageManager.getPackageArchiveInfo(archivo.absolutePath, flags)
+        info?.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()?.let { sha256(it) }
+    } catch (_: Exception) { null }
+
+    private fun firmaInstalada(ctx: Context): String? = try {
+        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        val info = ctx.packageManager.getPackageInfo(ctx.packageName, flags)
+        info?.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()?.let { sha256(it) }
+    } catch (_: Exception) { null }
+
     /** Revisa, descarga y notifica. Devuelve true si bajó una versión nueva. */
     fun revisar(ctx: Context, base: String, app: String): Boolean {
         return try {
@@ -66,6 +81,13 @@ object Actualizador {
                     FileOutputStream(destino).use { salida -> entrada.copyTo(salida) }
                 }
                 d.disconnect()
+            }
+            // El APK debe estar firmado con la misma clave que la app instalada.
+            val fDesc = firmaDe(ctx, destino)
+            val fInst = firmaInstalada(ctx)
+            if (fDesc == null || fInst == null || fDesc != fInst) {
+                destino.delete()
+                return false
             }
             // Avisa una sola vez por versión (no repetir la notificación).
             val prefs = ctx.getSharedPreferences("taxixpress_actualizacion", Context.MODE_PRIVATE)
