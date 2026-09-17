@@ -107,8 +107,38 @@ try {
 } catch (e) { console.error('migracion vehiculos:', e.message); }
 
 const app = express();
-app.use(cors());
+// CORS: solo orígenes propios (las apps móviles no usan CORS).
+app.use(cors({ origin: ['https://taxixpress.solution-webs.com', 'https://cubamovil.solution-webs.com'] }));
+// Cabeceras de seguridad básicas.
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
 app.use(express.json({ limit: '8mb' }));
+
+// Limitador de intentos en memoria (por identificador: teléfono del cuerpo o IP real del proxy).
+const _lim = new Map();
+function limitar(max, ventanaMs, claveDe) {
+  return (req, res, next) => {
+    let id = '?';
+    try {
+      id = typeof claveDe === 'function' ? claveDe(req) : (req.headers['x-real-ip'] || req.socket.remoteAddress || '?');
+    } catch (_) {}
+    id = String(id || '?');
+    const k = req.path + '|' + id;
+    const t = Date.now();
+    let e = _lim.get(k);
+    if (!e || t > e.exp) { e = { n: 0, exp: t + ventanaMs }; _lim.set(k, e); }
+    if (++e.n > max) return res.status(429).json({ error: 'Demasiados intentos. Espera un momento e inténtalo de nuevo.' });
+    next();
+  };
+}
+setInterval(() => { const t = Date.now(); for (const [k, v] of _lim) if (t > v.exp) _lim.delete(k); }, 60000);
+// Frena la fuerza bruta contra el panel admin (por IP real del proxy).
+app.use('/admin', limitar(300, 60000));
 // Fotos: se guardan en disco y se sirven en /fotos/xxx.jpg
 fs.mkdirSync('fotos', { recursive: true });
 app.use('/fotos', express.static(path.join(__dirname, 'fotos')));
@@ -127,10 +157,25 @@ function auth(req, res, next) {
 const normTel = (t) => String(t || '').replace(/[\s\-().]/g, '');
 
 // Guarda un archivo subido en /fotos y devuelve su URL pública.
+// Comprueba que el archivo sea realmente una imagen leyendo sus "magic bytes".
+function tipoImagenReal(ruta) {
+  try {
+    const fd = fs.openSync(ruta, 'r');
+    const b = Buffer.alloc(12);
+    fs.readSync(fd, b, 0, 12, 0);
+    fs.closeSync(fd);
+    if (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return 'jpg';
+    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E && b[3] === 0x47) return 'png';
+    if (b.slice(0, 4).toString('ascii') === 'RIFF' && b.slice(8, 12).toString('ascii') === 'WEBP') return 'webp';
+    return null;
+  } catch (_) { return null; }
+}
+
 function guardarFoto(f) {
   if (!f) return null;
-  const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[f.mimetype] || '.jpg';
-  const final = f.filename + ext;
+  const tipo = tipoImagenReal(f.path);
+  if (!tipo) { try { fs.unlinkSync(f.path); } catch (_) {} return null; }
+  const final = f.filename + '.' + tipo;
   fs.renameSync(f.path, path.join('fotos', final));
   return `/fotos/${final}`;
 }
@@ -146,7 +191,7 @@ function notifyTelegram(text) {
 }
 
 // Auth teléfono Cuba: paso 1 pide código, paso 2 verifica (OTP en SQLite, sobrevive reinicios)
-app.post('/auth/phone/pedir', (req, res) => {
+app.post('/auth/phone/pedir', limitar(5, 10 * 60 * 1000, (r) => normTel(r.body && r.body.telefono)), (req, res) => {
   const telefono = normTel(req.body.telefono);
   if (!telefono) return res.status(400).json({ error: 'falta telefono' });
   const code = String(crypto.randomInt(100000, 1000000));
@@ -157,7 +202,7 @@ app.post('/auth/phone/pedir', (req, res) => {
   const dev = process.env.DEV_OTP === '1' ? code : undefined;
   res.json({ ok: true, devCode: dev, msg: 'Código generado. Revisa WhatsApp.' });
 });
-app.post('/auth/phone/verificar', (req, res) => {
+app.post('/auth/phone/verificar', limitar(15, 10 * 60 * 1000, (r) => normTel(r.body && r.body.telefono)), (req, res) => {
   const telefono = normTel(req.body.telefono);
   const { code, nombre, rol, carro, chapa } = req.body;
   const o = db.prepare('SELECT * FROM otp WHERE telefono=?').get(telefono);
@@ -334,7 +379,7 @@ app.post('/auth/google', async (req, res) => {
 });
 
 // Entrada cliente SIN código: solo nombre + teléfono (+ foto opcional después)
-app.post('/auth/cliente', (req, res) => {
+app.post('/auth/cliente', limitar(20, 60 * 60 * 1000, (r) => normTel(r.body && r.body.telefono)), (req, res) => {
   const telefono = normTel(req.body.telefono);
   const nombre = String(req.body.nombre || telefono || 'Cliente').trim();
   if (!telefono) return res.status(400).json({ error: 'falta telefono' });
@@ -354,7 +399,7 @@ const fotosChofer = subir.fields([
   { name: 'foto_matricula', maxCount: 1 },
 ]);
 // ---- Verificación de teléfono por SMS (TrustID) ----
-app.post('/otp/enviar', async (req, res) => {
+app.post('/otp/enviar', limitar(3, 15 * 60 * 1000, (r) => normTel(r.body && r.body.telefono)), async (req, res) => {
   const telefono = normTel(req.body.telefono);
   if (!telefono) return res.status(400).json({ error: 'teléfono inválido' });
   const key = process.env.TRUSTID_API_KEY || '';
@@ -377,7 +422,7 @@ app.post('/otp/enviar', async (req, res) => {
     res.status(502).json({ error: 'no se pudo enviar el SMS' });
   }
 });
-app.post('/otp/verificar', (req, res) => {
+app.post('/otp/verificar', limitar(15, 10 * 60 * 1000, (r) => normTel(r.body && r.body.telefono)), (req, res) => {
   const telefono = normTel(req.body.telefono);
   const codigo = String(req.body.codigo || '').trim();
   if (!telefono || !codigo) return res.status(400).json({ error: 'faltan datos' });
@@ -465,17 +510,18 @@ app.post('/drivers/solicitud', fotosChofer, (req, res) => {
 });
 
 // Entrada chofer: teléfono + contraseña (si la tiene)
-app.post('/drivers/login', (req, res) => {
+app.post('/drivers/login', limitar(10, 10 * 60 * 1000, (r) => normTel(r.body && r.body.telefono)), (req, res) => {
   const telefono = normTel(req.body.telefono);
   const clave = String(req.body.clave || '');
   if (!telefono) return res.status(400).json({ error: 'falta telefono' });
   const uid = 't_' + telefono.replace(/\D/g, '');
   const d = db.prepare('SELECT * FROM drivers WHERE id=?').get(uid);
   if (!d) return res.status(404).json({ error: 'no existe solicitud con ese teléfono. Regístrate primero.' });
-  if (d.clave_hash && d.clave_salt) {
-    const h = crypto.scryptSync(clave, d.clave_salt, 32).toString('hex');
-    if (h !== d.clave_hash) return res.status(401).json({ error: 'contraseña incorrecta' });
-  }
+  // Exigir contraseña SIEMPRE (antes, las cuentas sin clave entraban con solo el teléfono).
+  if (!d.clave_hash || !d.clave_salt)
+    return res.status(401).json({ error: 'Tu cuenta no tiene contraseña establecida. Contacta al administrador.' });
+  const h = crypto.scryptSync(clave, d.clave_salt, 32).toString('hex');
+  if (h !== d.clave_hash) return res.status(401).json({ error: 'contraseña incorrecta' });
   res.json({
     token: token(uid, 'chofer'), uid,
     aprobado: !!d.aprobado,
@@ -499,16 +545,51 @@ app.get('/driver/estado', auth, (req, res) => {
 });
 
 // Cliente crea viaje
+// Distancia en km entre dos puntos (haversine).
+function distKm(aLat, aLng, bLat, bLng) {
+  const R = 6371, rad = (x) => x * Math.PI / 180;
+  const dLat = rad(bLat - aLat), dLng = rad(bLng - aLng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+// Calcula km y precio OFICIALES en el servidor (no confía en lo que manda la app).
+function calcularViaje(oLat, oLng, dLat, dLng, paradas, vehiculo, pago, kmCliente) {
+  const pts = [{ lat: oLat, lng: oLng }];
+  if (Array.isArray(paradas)) for (const p of paradas) if (p && p.lat != null && p.lng != null) pts.push({ lat: p.lat, lng: p.lng });
+  pts.push({ lat: dLat, lng: dLng });
+  let recto = 0;
+  for (let i = 0; i < pts.length - 1; i++) recto += distKm(pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng);
+  // No se permite declarar menos que la distancia en línea recta (factor 1.3, como la app).
+  let km = Number(kmCliente) || 0;
+  if (!(km > 0) || km < recto * 1.3) km = recto * 1.3;
+  let base = Number(cfg('base', '100')) || 100;
+  let porKm = Number(cfg('precioKm', '250')) || 250;
+  try {
+    const tipos = JSON.parse(cfg('tarifas_tipos', '[]'));
+    const t = (Array.isArray(tipos) ? tipos : []).find((x) => x && x.id === (vehiculo || 'auto'));
+    if (t) { base = Number(t.base) || 0; porKm = Number(t.km) || 0; }
+  } catch (_) {}
+  let precio = base + km * porKm;
+  if (pago === 'transferencia') precio *= 1.10;
+  return { km, precio: Math.round(precio) };
+}
+
 app.post('/trips', auth, (req, res) => {
-  const { oLat, oLng, dLat, dLng, km, precio, vehiculo, pago, oDireccion, dDireccion,
+  const { oLat, oLng, dLat, dLng, km, vehiculo, pago, oDireccion, dDireccion,
     pasajeros, mascotas, equipaje, paradas } = req.body;
   if (oLat == null || dLat == null) return res.status(400).json({ error: 'faltan coords' });
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.u.uid);
-  const paradasJson = Array.isArray(paradas) ? JSON.stringify(paradas.slice(0, 5)) : '[]';
+  const CATS = ['moto', 'triciclo', 'auto', 'confort'];
+  const veh = CATS.includes(String(vehiculo)) ? String(vehiculo) : 'auto';
+  const pagoOk = String(pago) === 'transferencia' ? 'transferencia' : 'efectivo';
+  const paradasArr = Array.isArray(paradas) ? paradas.slice(0, 5) : [];
+  const calc = calcularViaje(Number(oLat), Number(oLng), Number(dLat), Number(dLng), paradasArr, veh, pagoOk, km);
+  const paradasJson = JSON.stringify(paradasArr);
   const r = db.prepare(`INSERT INTO trips(clientId,clienteNombre,oLat,oLng,dLat,dLng,km,precio,vehiculo,pago,oDireccion,dDireccion,pasajeros,mascotas,equipaje,paradas,status,creado)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'buscando',?)`)
-    .run(req.u.uid, u ? u.nombre : 'Cliente', oLat, oLng, dLat, dLng, km, precio,
-         vehiculo || 'auto', pago || 'efectivo',
+    .run(req.u.uid, u ? u.nombre : 'Cliente', oLat, oLng, dLat, dLng, calc.km, calc.precio,
+         veh, pagoOk,
          String(oDireccion || '').trim() || null, String(dDireccion || '').trim() || null,
          Number(pasajeros) || 1, mascotas ? 1 : 0, equipaje ? 1 : 0, paradasJson, Date.now());
   const trip = db.prepare('SELECT * FROM trips WHERE id=?').get(r.lastInsertRowid);
@@ -867,8 +948,9 @@ app.get('/mis-viajes', auth, (req, res) => {
 // Subir foto perfil o carro (multipart campo "foto"). Devuelve {url}
 app.post('/subir-foto', auth, subir.single('foto'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'sin foto' });
-  const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[req.file.mimetype] || '.jpg';
-  const final = req.file.filename + ext;
+  const tipoImg = tipoImagenReal(req.file.path);
+  if (!tipoImg) { try { fs.unlinkSync(req.file.path); } catch (_) {} return res.status(400).json({ error: 'El archivo no es una imagen válida' }); }
+  const final = req.file.filename + '.' + tipoImg;
   fs.renameSync(req.file.path, path.join('fotos', final));
   const url = `/fotos/${final}`;
   const { tipo } = req.body; // 'perfil' o 'carro'
@@ -1184,4 +1266,5 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => console.log('TaxiXpress backend en puerto ' + PORT));
+// Solo escucha en localhost: el acceso público va por el proxy (nginx+PHP) con HTTPS.
+server.listen(PORT, '127.0.0.1', () => console.log('TaxiXpress backend en puerto ' + PORT));

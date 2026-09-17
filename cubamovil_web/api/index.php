@@ -26,6 +26,10 @@ if (function_exists('getallheaders')) {
         }
     }
 }
+// IP real del visitante (para el limitador de intentos del backend).
+if (!empty($_SERVER['REMOTE_ADDR'])) {
+    $headers[] = 'X-Real-IP: ' . $_SERVER['REMOTE_ADDR'];
+}
 
 $ch = curl_init($target);
 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
