@@ -78,6 +78,37 @@ los `.env` de cada servidor.
 - Aislamiento de provincias (claves admin independientes por backend).
 - Hashes de contraseña con `scryptSync` + salt; SQL con prepared statements.
 
+## Actualización (2026-09-17)
+
+Correcciones aplicadas y desplegadas (Habana y Holguín):
+
+| # | Hallazgo | Estado |
+|---|---|---|
+| H2 | Sin rate-limiting | **Corregido** (límites por identificador en login/OTP y por IP en `/admin`) |
+| H3 | Clave admin corta | **Corregido** (rotada a 48 caracteres aleatorios en ambas provincias) |
+| H4 | Abuso de `/otp/enviar` | **Corregido** (máx. 3 por teléfono / 15 min) |
+| M5 | Uploads sin validar contenido | **Corregido** (se validan los *magic bytes*: solo jpg/png/webp reales) |
+| L1 | CORS abierto | **Corregido** (solo orígenes propios) |
+| L4 | Sin cabeceras de seguridad | **Corregido** (`nosniff`, `X-Frame-Options`, `HSTS`, `Referrer-Policy`, vía proxy PHP) |
+
+Nuevos hallazgos corregidos en esta revisión:
+
+| Hallazgo | Severidad | Estado |
+|---|---|---|
+| El precio y la distancia del viaje los ponía el cliente (se podía pedir por 1 CUP) | Alta | **Corregido** (se calculan en el servidor; se respeta la distancia de la app si es ≥ la línea recta) |
+| `/drivers/login` emitía token sin contraseña si la cuenta no tenía clave | Alta | **Corregido** (ahora exige contraseña siempre) |
+| Node escuchaba en `0.0.0.0` (3000/3001) | Media | **Corregido** (solo `127.0.0.1`; el acceso va por el proxy) |
+| Permisos de `server.js`/`admin.html` en 664 | Baja | **Corregido** (640) |
+
+Pendientes conocidos:
+- **H1** OTP para clientes (decisión de producto; hoy el cliente entra solo con nombre+teléfono).
+- **M1** `/fotos` público (requiere que las apps envíen token al pedir imágenes).
+- **M2** clave admin en query al descargar el APK del panel.
+- **L3** la app admin sigue firmada con la clave de debug.
+- **L5** JWT de 60 días sin revocación.
+- **L6** `npm audit fix` (4 moderadas).
+- `allowBackup` de las apps y verificación de firma del auto-actualizador.
+
 ## Cómo reportar vulnerabilidades
 
 Abre un issue o contacta al administrador del proyecto. No publiques

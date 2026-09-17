@@ -560,9 +560,10 @@ function calcularViaje(oLat, oLng, dLat, dLng, paradas, vehiculo, pago, kmClient
   pts.push({ lat: dLat, lng: dLng });
   let recto = 0;
   for (let i = 0; i < pts.length - 1; i++) recto += distKm(pts[i].lat, pts[i].lng, pts[i + 1].lat, pts[i + 1].lng);
-  // No se permite declarar menos que la distancia en línea recta (factor 1.3, como la app).
+  // Se respeta la distancia que manda la app si es >= la línea recta (una ruta
+  // real nunca es menor); si viene manipulada, se usa el estimado recto*1.3.
   let km = Number(kmCliente) || 0;
-  if (!(km > 0) || km < recto * 1.3) km = recto * 1.3;
+  if (!(km > 0) || km < recto) km = recto * 1.3;
   let base = Number(cfg('base', '100')) || 100;
   let porKm = Number(cfg('precioKm', '250')) || 250;
   try {
