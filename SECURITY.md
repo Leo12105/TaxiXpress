@@ -85,7 +85,7 @@ Correcciones aplicadas y desplegadas (Habana y Holguín):
 | # | Hallazgo | Estado |
 |---|---|---|
 | H2 | Sin rate-limiting | **Corregido** (límites por identificador en login/OTP y por IP en `/admin`) |
-| H3 | Clave admin corta | **Corregido** (rotada a 48 caracteres aleatorios en ambas provincias) |
+| H3 | Clave admin corta | **Pendiente** (se mantiene la clave actual por decisión del usuario) |
 | H4 | Abuso de `/otp/enviar` | **Corregido** (máx. 3 por teléfono / 15 min) |
 | M5 | Uploads sin validar contenido | **Corregido** (se validan los *magic bytes*: solo jpg/png/webp reales) |
 | L1 | CORS abierto | **Corregido** (solo orígenes propios) |
