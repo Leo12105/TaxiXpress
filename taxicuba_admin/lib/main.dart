@@ -137,11 +137,32 @@ class PanelAdmin extends StatefulWidget {
 class _PanelAdminState extends State<PanelAdmin> {
   int tab = 0;
   Map<String, dynamic>? _actualizacion;
+  int pendChoferes = 0, pendVehiculos = 0, pendRecargas = 0;
+  Timer? _tPend;
 
   @override
   void initState() {
     super.initState();
     _revisarVersion(manual: false);
+    _cargarPendientes();
+    _tPend = Timer.periodic(const Duration(seconds: 20), (_) => _cargarPendientes());
+  }
+
+  @override
+  void dispose() { _tPend?.cancel(); super.dispose(); }
+
+  Future<void> _cargarPendientes() async {
+    try {
+      final d = await ApiAdmin.drivers();
+      final v = await ApiAdmin.vehiculosPend();
+      final r = await ApiAdmin.recargas();
+      if (!mounted) return;
+      setState(() {
+        pendChoferes = d.where((x) => x['aprobado'] != 1).length;
+        pendVehiculos = v.length;
+        pendRecargas = r.where((x) => x['estado'] == 'pendiente').length;
+      });
+    } catch (_) {}
   }
 
   Future<void> _revisarVersion({required bool manual}) async {
@@ -153,6 +174,14 @@ class _PanelAdminState extends State<PanelAdmin> {
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Estás en la última versión')));
     }
+  }
+
+  NavigationDestination _dest(IconData icon, IconData sel, String label, int n) {
+    return NavigationDestination(
+      icon: n > 0 ? Badge(label: Text('$n'), child: Icon(icon)) : Icon(icon),
+      selectedIcon: n > 0 ? Badge(label: Text('$n'), child: Icon(sel)) : Icon(sel),
+      label: label,
+    );
   }
 
   @override
@@ -194,14 +223,14 @@ class _PanelAdminState extends State<PanelAdmin> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
-        onDestinationSelected: (i) => setState(() => tab = i),
+        onDestinationSelected: (i) { setState(() => tab = i); _cargarPendientes(); },
         indicatorColor: gold.withOpacity(0.28),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.people_outline), selectedIcon: Icon(Icons.people), label: 'Choferes'),
-          NavigationDestination(icon: Icon(Icons.garage_outlined), selectedIcon: Icon(Icons.garage), label: 'Garaje'),
-          NavigationDestination(icon: Icon(Icons.price_change_outlined), selectedIcon: Icon(Icons.price_change), label: 'Tarifas'),
-          NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Viajes'),
-          NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'Comisiones'),
+        destinations: [
+          _dest(Icons.people_outline, Icons.people, 'Choferes', pendChoferes),
+          _dest(Icons.garage_outlined, Icons.garage, 'Garaje', pendVehiculos),
+          const NavigationDestination(icon: Icon(Icons.price_change_outlined), selectedIcon: Icon(Icons.price_change), label: 'Tarifas'),
+          const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Viajes'),
+          _dest(Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Comisiones', pendRecargas),
         ],
       ),
     );
@@ -224,6 +253,9 @@ class _TabChoferesState extends State<TabChoferes> {
   List<Map<String, dynamic>>? lista;
   String? error;
   Timer? timer;
+  final buscador = TextEditingController();
+  String _q = '';
+  int _filtro = 0; // 0 = todos, 1 = pendientes, 2 = aprobados
 
   @override
   void initState() {
@@ -233,7 +265,7 @@ class _TabChoferesState extends State<TabChoferes> {
   }
 
   @override
-  void dispose() { timer?.cancel(); super.dispose(); }
+  void dispose() { timer?.cancel(); buscador.dispose(); super.dispose(); }
 
   Future<void> _cargar() async {
     try {
@@ -249,136 +281,176 @@ class _TabChoferesState extends State<TabChoferes> {
   @override
   Widget build(BuildContext context) {
     if (lista == null && error == null) return const Center(child: CircularProgressIndicator());
-    if (error != null) {
-      return _ErrorVista(msg: error!, onReintentar: _cargar);
+    if (error != null) return _ErrorVista(msg: error!, onReintentar: _cargar);
+
+    final q = _q.trim().toLowerCase();
+    var orden = [...(lista ?? [])];
+    orden.sort((a, b) {
+      final pa = (a['aprobado'] == 1) ? 1 : 0;
+      final pb = (b['aprobado'] == 1) ? 1 : 0;
+      return pa.compareTo(pb);
+    });
+    if (_filtro == 1) orden = orden.where((d) => d['aprobado'] != 1).toList();
+    if (_filtro == 2) orden = orden.where((d) => d['aprobado'] == 1).toList();
+    if (q.isNotEmpty) {
+      orden = orden.where((d) =>
+          '${d['nombre'] ?? ''}'.toLowerCase().contains(q) ||
+          '${d['telefono'] ?? ''}'.toLowerCase().contains(q)).toList();
     }
-    if (lista!.isEmpty) {
-      return const Center(child: Text('No hay choferes registrados.'));
-    }
-    final orden = [...lista!]..sort((a, b) {
-        final pa = (a['aprobado'] == 1) ? 1 : 0;
-        final pb = (b['aprobado'] == 1) ? 1 : 0;
-        return pa.compareTo(pb);
-      });
-    return RefreshIndicator(
-      onRefresh: _cargar,
-      child: ListView.builder(
-        padding: const EdgeInsets.all(12),
-        itemCount: orden.length,
-        itemBuilder: (_, i) {
-          final d = orden[i];
-          final aprobado = d['aprobado'] == 1;
-          final rating = ((d['rating_n'] ?? 0) as num) > 0
-              ? (((d['rating_sum'] as num) / (d['rating_n'] as num))).toStringAsFixed(1)
-              : '—';
-          final f = urlFoto(d['foto']?.toString());
-          final fc = urlFoto(d['foto_carro']?.toString());
-          final fm = urlFoto(d['foto_matricula']?.toString());
-          return Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                CircleAvatar(radius: 26,
-                  backgroundImage: f.isNotEmpty ? NetworkImage(f) : null,
-                  child: f.isEmpty ? const Icon(Icons.person, color: navy) : null),
-                const SizedBox(width: 10),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('${d['nombre'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: navy)),
-                  Text('${d['telefono'] ?? ''}', style: const TextStyle(color: Colors.grey)),
-                  Text('${d['carro'] ?? ''} ${d['chapa'] ?? ''}  •  ★ $rating', style: const TextStyle(color: Colors.grey, fontSize: 13)),
-                ])),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: (aprobado ? Colors.green : Colors.orange).withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(8)),
-                  child: Text(aprobado ? 'Aprobado' : 'Pendiente',
-                    style: TextStyle(color: aprobado ? Colors.green : Colors.orange, fontWeight: FontWeight.bold, fontSize: 12)),
-                ),
-              ]),
-              if (fc.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                ClipRRect(borderRadius: BorderRadius.circular(10),
-                  child: Image.network(fc, height: 120, width: double.infinity, fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink())),
-                const SizedBox(height: 4),
-                const Text('Foto del vehículo', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              ],
-              if (fm.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                ClipRRect(borderRadius: BorderRadius.circular(10),
-                  child: Image.network(fm, height: 120, width: double.infinity, fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink())),
-                const SizedBox(height: 4),
-                const Text('Foto de la matrícula', style: TextStyle(color: Colors.grey, fontSize: 12)),
-              ],
-              if (fm.isEmpty && !aprobado) ...[
-                const SizedBox(height: 6),
-                const Text('⚠️ Falta la foto de la matrícula',
-                    style: TextStyle(color: Colors.red, fontSize: 12.5, fontWeight: FontWeight.bold)),
-              ],
-              const SizedBox(height: 10),
-              SizedBox(width: double.infinity, child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(foregroundColor: navy, side: const BorderSide(color: navy)),
-                onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute(builder: (_) => DetalleChofer(d: d))),
-                icon: const Icon(Icons.badge_outlined, size: 18),
-                label: const Text('Ver detalles y documentos'))),
-              const SizedBox(height: 8),
-              Row(children: [
-                if (!aprobado)
-                  Expanded(child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
-                    onPressed: () => _accion(ApiAdmin.aprobar(d['id'].toString())),
-                    icon: const Icon(Icons.check, size: 18), label: const Text('Aprobar'))),
-                if (!aprobado) const SizedBox(width: 8),
-                if (aprobado)
-                  Expanded(child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
-                    onPressed: () async {
-                      final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
-                        title: const Text('Eliminar chofer'),
-                        content: Text('¿Eliminar definitivamente a ${d['nombre']}? Se borra su perfil de la base de datos.'),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
-                          ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-                            onPressed: () => Navigator.pop(context, true), child: const Text('Sí, eliminar')),
-                        ]));
-                      if (ok == true) _accion(ApiAdmin.eliminar(d['id'].toString()));
-                    },
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    label: const Text('Eliminar')))
-                else
-                  Expanded(child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
-                    onPressed: () async {
-                      final motivoC = TextEditingController();
-                      final motivo = await showDialog<String>(context: context, builder: (_) => AlertDialog(
-                        title: const Text('Rechazar solicitud'),
-                        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('Escribe el motivo para ${d['nombre']} (le llegará en la notificación):'),
-                          const SizedBox(height: 10),
-                          TextField(controller: motivoC, maxLines: 3,
-                            decoration: const InputDecoration(
-                              hintText: 'Ej.: La foto de la matrícula no se lee bien',
-                              border: OutlineInputBorder())),
-                        ]),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
-                          ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-                            onPressed: () => Navigator.pop(context, motivoC.text.trim()), child: const Text('Rechazar')),
-                        ]));
-                      if (motivo != null) _accion(ApiAdmin.rechazar(d['id'].toString(), motivo: motivo));
-                    },
-                    icon: const Icon(Icons.close, size: 18),
-                    label: const Text('Rechazar'))),
-              ]),
-            ])),
-          );
-        },
-      ),
+    final pend = (lista ?? []).where((d) => d['aprobado'] != 1).length;
+
+    return Column(children: [
+      Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 0), child: Column(children: [
+        TextField(
+          controller: buscador,
+          onChanged: (v) => setState(() => _q = v),
+          decoration: InputDecoration(
+            hintText: 'Buscar por nombre o teléfono',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _q.isEmpty ? null : IconButton(icon: const Icon(Icons.close),
+                onPressed: () { buscador.clear(); setState(() => _q = ''); }),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+            isDense: true),
+        ),
+        const SizedBox(height: 8),
+        Row(children: [
+          _chip('Todos', 0, lista!.length),
+          const SizedBox(width: 8),
+          _chip('Pendientes', 1, pend),
+          const SizedBox(width: 8),
+          _chip('Aprobados', 2, lista!.length - pend),
+        ]),
+      ])),
+      const SizedBox(height: 6),
+      Expanded(child: lista!.isEmpty
+          ? const Center(child: Text('No hay choferes registrados.'))
+          : orden.isEmpty
+              ? const Center(child: Text('Sin resultados.'))
+              : RefreshIndicator(onRefresh: _cargar, child: ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 16),
+                  itemCount: orden.length,
+                  itemBuilder: (_, i) => _tarjeta(orden[i]),
+                ))),
+    ]);
+  }
+
+  Widget _chip(String label, int valor, int n) {
+    return ChoiceChip(
+      selected: _filtro == valor,
+      onSelected: (_) => setState(() => _filtro = valor),
+      label: Text('$label ($n)'),
     );
+  }
+
+  Widget _tarjeta(Map<String, dynamic> d) {
+    final aprobado = d['aprobado'] == 1;
+    final rating = ((d['rating_n'] ?? 0) as num) > 0
+        ? (((d['rating_sum'] as num) / (d['rating_n'] as num))).toStringAsFixed(1)
+        : '—';
+    final f = urlFoto(d['foto']?.toString());
+    final fc = urlFoto(d['foto_carro']?.toString());
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: Colors.black.withOpacity(0.08))),
+      child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          CircleAvatar(radius: 24,
+            backgroundColor: navy.withOpacity(0.08),
+            backgroundImage: f.isNotEmpty ? NetworkImage(f) : null,
+            child: f.isEmpty ? const Icon(Icons.person, color: navy) : null),
+          const SizedBox(width: 12),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${d['nombre'] ?? ''}',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: navy),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 2),
+            Text('${d['telefono'] ?? ''}', style: const TextStyle(color: Colors.grey, fontSize: 13)),
+            const SizedBox(height: 2),
+            Text('${d['carro'] ?? ''} ${d['chapa'] ?? ''}  ·  ★ $rating',
+                style: const TextStyle(color: Colors.grey, fontSize: 12.5),
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+          ])),
+          const SizedBox(width: 8),
+          if (fc.isNotEmpty)
+            ClipRRect(borderRadius: BorderRadius.circular(10),
+              child: Image.network(fc, width: 56, height: 56, fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const SizedBox(width: 56, height: 56))),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          _estadoChip(aprobado),
+          const Spacer(),
+          TextButton.icon(
+            style: TextButton.styleFrom(foregroundColor: navy),
+            onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => DetalleChofer(d: d))),
+            icon: const Icon(Icons.badge_outlined, size: 18), label: const Text('Documentos')),
+        ]),
+        const SizedBox(height: 4),
+        Row(children: [
+          if (!aprobado) ...[
+            Expanded(child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+              onPressed: () => _accion(ApiAdmin.aprobar(d['id'].toString())),
+              icon: const Icon(Icons.check, size: 18), label: const Text('Aprobar'))),
+            const SizedBox(width: 8),
+            Expanded(child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
+              onPressed: () => _rechazar(d),
+              icon: const Icon(Icons.close, size: 18), label: const Text('Rechazar'))),
+          ] else
+            Expanded(child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
+              onPressed: () => _eliminar(d),
+              icon: const Icon(Icons.delete_outline, size: 18), label: const Text('Eliminar'))),
+        ]),
+      ])),
+    );
+  }
+
+  Widget _estadoChip(bool aprobado) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: (aprobado ? Colors.green : Colors.orange).withOpacity(0.14),
+        borderRadius: BorderRadius.circular(20)),
+      child: Text(aprobado ? 'Aprobado' : 'Pendiente',
+        style: TextStyle(color: aprobado ? Colors.green[800] : Colors.orange[800],
+            fontWeight: FontWeight.bold, fontSize: 12)),
+    );
+  }
+
+  Future<void> _rechazar(Map<String, dynamic> d) async {
+    final motivoC = TextEditingController();
+    final motivo = await showDialog<String>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Rechazar solicitud'),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Escribe el motivo para ${d['nombre']} (le llegará en la notificación):'),
+        const SizedBox(height: 10),
+        TextField(controller: motivoC, maxLines: 3,
+          decoration: const InputDecoration(hintText: 'Ej.: La foto de la matrícula no se lee bien', border: OutlineInputBorder())),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
+        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+          onPressed: () => Navigator.pop(context, motivoC.text.trim()), child: const Text('Rechazar')),
+      ]));
+    if (motivo != null) _accion(ApiAdmin.rechazar(d['id'].toString(), motivo: motivo));
+  }
+
+  Future<void> _eliminar(Map<String, dynamic> d) async {
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Eliminar chofer'),
+      content: Text('¿Eliminar definitivamente a ${d['nombre']}? Se borra su perfil de la base de datos.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+          onPressed: () => Navigator.pop(context, true), child: const Text('Sí, eliminar')),
+      ]));
+    if (ok == true) _accion(ApiAdmin.eliminar(d['id'].toString()));
   }
 }
 
@@ -461,6 +533,8 @@ class _TabVehiculosState extends State<TabVehiculos> {
   List<Map<String, dynamic>>? lista;
   String? error;
   Timer? timer;
+  final buscador = TextEditingController();
+  String _q = '';
 
   static const _cats = {'moto': '🏍️ Moto', 'triciclo': '🚲 Triciclo', 'auto': '🚗 Carro', 'confort': '🚙 Confort'};
 
@@ -472,7 +546,7 @@ class _TabVehiculosState extends State<TabVehiculos> {
   }
 
   @override
-  void dispose() { timer?.cancel(); super.dispose(); }
+  void dispose() { timer?.cancel(); buscador.dispose(); super.dispose(); }
 
   Future<void> _cargar() async {
     try {
@@ -515,12 +589,35 @@ class _TabVehiculosState extends State<TabVehiculos> {
   Widget build(BuildContext context) {
     if (lista == null && error == null) return const Center(child: CircularProgressIndicator());
     if (error != null) return _ErrorVista(msg: error!, onReintentar: _cargar);
-    if (lista!.isEmpty) return const Center(child: Text('No hay vehículos pendientes de aprobación.'));
-    return RefreshIndicator(onRefresh: _cargar, child: ListView.builder(
-      padding: const EdgeInsets.all(12),
-      itemCount: lista!.length,
-      itemBuilder: (_, i) {
-        final v = lista![i];
+    final q = _q.trim().toLowerCase();
+    final lista2 = q.isEmpty
+        ? (lista ?? [])
+        : (lista ?? []).where((v) =>
+            '${v['driverNombre'] ?? ''}'.toLowerCase().contains(q) ||
+            '${v['driverTelefono'] ?? ''}'.toLowerCase().contains(q) ||
+            '${v['chapa'] ?? ''}'.toLowerCase().contains(q)).toList();
+    return Column(children: [
+      Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 0), child: TextField(
+        controller: buscador,
+        onChanged: (v) => setState(() => _q = v),
+        decoration: InputDecoration(
+          hintText: 'Buscar por chofer o matrícula',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: _q.isEmpty ? null : IconButton(icon: const Icon(Icons.close),
+              onPressed: () { buscador.clear(); setState(() => _q = ''); }),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          isDense: true),
+      )),
+      const SizedBox(height: 6),
+      Expanded(child: lista!.isEmpty
+          ? const Center(child: Text('No hay vehículos pendientes de aprobación.'))
+          : lista2.isEmpty
+              ? const Center(child: Text('Sin resultados.'))
+              : RefreshIndicator(onRefresh: _cargar, child: ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 16),
+                  itemCount: lista2.length,
+                  itemBuilder: (_, i) {
+        final v = lista2[i];
         final cat = _cats[(v['categoria'] ?? '').toString()] ?? (v['categoria'] ?? '').toString();
         return Card(margin: const EdgeInsets.only(bottom: 12),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -554,7 +651,8 @@ class _TabVehiculosState extends State<TabVehiculos> {
             ]),
           ])),
         );
-      }));
+      }))),
+    ]);
   }
 }
 
