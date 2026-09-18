@@ -11,4 +11,9 @@ class Sistema {
     if (url.trim().isEmpty) throw 'sin url';
     await _canal.invokeMethod('descargarEInstalar', {'url': url});
   }
+
+  /// Versión instalada de la app (versionName real del APK).
+  static Future<String> versionApp() async {
+    try { return await _canal.invokeMethod<String>('versionApp') ?? ''; } catch (_) { return ''; }
+  }
 }

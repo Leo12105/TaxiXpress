@@ -101,6 +101,10 @@ class MainActivity : FlutterActivity() {
                             } catch (e: Exception) { res.error("url", e.message, null) }
                         } else res.error("url", "sin url", null)
                     }
+                    "versionApp" -> {
+                        val v = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+                        res.success(v)
+                    }
                     "setAvisosAyuda" -> {
                         val on = llamada.argument<Boolean>("on") ?: true
                         getSharedPreferences(ServicioChofer.PREFS, Context.MODE_PRIVATE).edit()

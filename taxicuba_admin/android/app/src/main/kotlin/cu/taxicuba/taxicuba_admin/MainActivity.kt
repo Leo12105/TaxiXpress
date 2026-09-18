@@ -21,6 +21,10 @@ class MainActivity : FlutterActivity() {
                         if (url.isNotEmpty()) descargarEInstalar(url, res)
                         else res.error("url", "sin url", null)
                     }
+                    "versionApp" -> {
+                        val v = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
+                        res.success(v)
+                    }
                     else -> res.notImplemented()
                 }
             }

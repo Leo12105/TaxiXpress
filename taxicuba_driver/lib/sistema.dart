@@ -22,6 +22,11 @@ class Sistema {
     await _canal.invokeMethod('descargarEInstalar', {'url': url});
   }
 
+  /// Versión instalada de la app (versionName real del APK).
+  static Future<String> versionApp() async {
+    try { return await _canal.invokeMethod<String>('versionApp') ?? ''; } catch (_) { return ''; }
+  }
+
   /// Activa/desactiva las notificaciones de ayuda en la vía.
   static Future<void> setAvisosAyuda(bool on) async {
     try { await _canal.invokeMethod('setAvisosAyuda', {'on': on}); } catch (_) {}

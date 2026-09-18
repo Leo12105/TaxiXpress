@@ -3,8 +3,6 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'sistema.dart';
 
-/// Versión de esta build. Súbela junto con la del panel admin en cada release.
-const appVersion = '1.3.16';
 
 const _navy = Color(0xFF0A1E3C);
 const _gold = Color(0xFFFFC107);
@@ -65,7 +63,8 @@ class _VigilanteVersionState extends State<VigilanteVersion>
       final obligatoria = v['obligatoria'] != false;
       // Si no es obligatoria y el usuario pidió "más tarde", no se la volvemos
       // a mostrar hasta la próxima vez que abra la app.
-      if (_ultimaEsMayor(ultima, appVersion) && !(_omitida && !obligatoria)) {
+      final actual = await Sistema.versionApp();
+      if (actual.isNotEmpty && _ultimaEsMayor(ultima, actual) && !(_omitida && !obligatoria)) {
         if (mounted) setState(() => _info = v);
       } else if (mounted && _info != null) {
         setState(() => _info = null);

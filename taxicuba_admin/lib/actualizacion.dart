@@ -3,9 +3,6 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'sistema.dart';
 
-/// Versión de esta build de la app de administración.
-const appVersion = '1.3.10';
-
 const _navy = Color(0xFF0A1E3C);
 const _gold = Color(0xFFFFC107);
 
@@ -28,8 +25,10 @@ bool _ultimaEsMayor(String ultima, String actual) {
 Future<Map<String, dynamic>?> revisarVersionAdmin() async {
   if (ApiAdmin.clave == null) return null;
   try {
+    // Versión REAL instalada (antes era una constante fija y causaba un bucle).
+    final actual = await Sistema.versionApp();
     final v = await ApiAdmin.versionAdmin();
-    if (_ultimaEsMayor('${v['version']}', appVersion)) return v;
+    if (actual.isNotEmpty && _ultimaEsMayor('${v['version']}', actual)) return v;
   } catch (_) {}
   return null;
 }
