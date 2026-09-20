@@ -102,6 +102,25 @@ class Api {
     await guardarToken(j['token']);
   }
 
+  // ¿Ese teléfono ya tiene cuenta? (para avisar antes de mandar el SMS)
+  static Future<Map<String, dynamic>> clienteExiste(String telefono) async {
+    final r = await http.get(
+        Uri.parse('$base/auth/cliente/existe?telefono=${Uri.encodeComponent(telefono)}'));
+    if (r.statusCode != 200) return {'existe': false, 'tiene_clave': false};
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  // Restablece la contraseña (el backend exige el teléfono verificado por SMS).
+  static Future<void> resetCliente(
+      {required String telefono, required String clave}) async {
+    final r = await http.post(Uri.parse('$base/auth/cliente/reset'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({'telefono': telefono, 'clave': clave}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw (j['error'] ?? 'no se pudo cambiar la contraseña');
+    await guardarToken(j['token']);
+  }
+
   // Envía el código de verificación por SMS al teléfono.
   static Future<void> enviarOtp(String telefono) async {
     final r = await http.post(Uri.parse('$base/otp/enviar'),

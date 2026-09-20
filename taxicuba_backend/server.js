@@ -451,6 +451,33 @@ app.post('/auth/cliente/login', limitar(10, 10 * 60 * 1000, (r) => normTel(r.bod
   res.json({ token: token(uid, 'cliente'), uid });
 });
 
+// ¿Ese teléfono ya tiene cuenta de cliente? (para avisar antes de mandar el SMS)
+app.get('/auth/cliente/existe', limitar(30, 60 * 60 * 1000, (r) => normTel(r.query && r.query.telefono)), (req, res) => {
+  const telefono = normTel(req.query.telefono);
+  if (!telefono) return res.status(400).json({ error: 'falta telefono' });
+  const uid = 't_' + telefono.replace(/\D/g, '');
+  const u = db.prepare('SELECT clave_hash FROM users WHERE id=?').get(uid);
+  res.json({ existe: !!u, tiene_clave: !!(u && u.clave_hash) });
+});
+
+// Restablece la contraseña de un cliente (exige el teléfono verificado por SMS).
+app.post('/auth/cliente/reset', limitar(10, 60 * 60 * 1000, (r) => normTel(r.body && r.body.telefono)), (req, res) => {
+  const telefono = normTel(req.body.telefono);
+  const clave = String(req.body.clave || '');
+  if (!telefono) return res.status(400).json({ error: 'falta telefono' });
+  if (clave.length < 6) return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres' });
+  if (!telefonoVerificado(telefono))
+    return res.status(401).json({ error: 'Verifica tu teléfono con el código SMS antes de cambiar la contraseña.', requiere_otp: true });
+  const uid = 't_' + telefono.replace(/\D/g, '');
+  const u = db.prepare('SELECT id FROM users WHERE id=?').get(uid);
+  if (!u) return res.status(404).json({ error: 'No tienes cuenta con ese teléfono. Regístrate primero.' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(clave, salt, 32).toString('hex');
+  // Cambiar la contraseña cierra las sesiones abiertas en otros dispositivos.
+  db.prepare('UPDATE users SET clave_hash=?, clave_salt=?, token_version=COALESCE(token_version,0)+1 WHERE id=?').run(hash, salt, uid);
+  res.json({ token: token(uid, 'cliente'), uid });
+});
+
 // Solicitud de chofer: datos + foto perfil + licencia (frente/atrás) + vehículo
 const fotosChofer = subir.fields([
   { name: 'foto_perfil', maxCount: 1 },

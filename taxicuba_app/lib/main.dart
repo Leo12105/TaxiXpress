@@ -60,6 +60,7 @@ class _PuertaState extends State<Puerta> {
   final nombreC = TextEditingController();
   final telC = TextEditingController(text: '+53');
   final claveC = TextEditingController();
+  final clave2C = TextEditingController();
   final codigoC = TextEditingController();
   @override
   void initState() {
@@ -84,6 +85,8 @@ class _PuertaState extends State<Puerta> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
   }
 
+  void ir(String m) => setState(() { modo = m; paso = 0; });
+
   // ENTRAR: teléfono + contraseña, sin código (ya está registrado).
   Future<void> login() async {
     if (telC.text.trim().length < 8 || claveC.text.isEmpty) {
@@ -100,8 +103,8 @@ class _PuertaState extends State<Puerta> {
     }
   }
 
-  // REGISTRO paso 1: valida los datos y pide el código por SMS.
-  Future<void> pedirCodigo() async {
+  // REGISTRO paso 1: valida, avisa si el número ya existe y pide el SMS.
+  Future<void> registrarPedirCodigo() async {
     if (nombreC.text.trim().isEmpty || telC.text.trim().length < 8) {
       snack('Pon tu nombre y teléfono');
       return;
@@ -110,8 +113,18 @@ class _PuertaState extends State<Puerta> {
       snack('La contraseña debe tener al menos 6 caracteres');
       return;
     }
+    if (claveC.text != clave2C.text) {
+      snack('Las contraseñas no coinciden');
+      return;
+    }
     setState(() => enviando = true);
     try {
+      final ex = await Api.clienteExiste(telC.text.trim());
+      if (ex['existe'] == true && ex['tiene_clave'] == true) {
+        if (mounted) setState(() => enviando = false);
+        snack('Ese número ya está registrado. Entra o recupera tu contraseña.');
+        return;
+      }
       await Api.enviarOtp(telC.text.trim());
       if (mounted) setState(() { paso = 1; enviando = false; });
     } catch (e) {
@@ -136,115 +149,251 @@ class _PuertaState extends State<Puerta> {
     }
   }
 
-  Widget _campoProvincia() => DropdownButtonFormField<Provincia>(
-        initialValue: Api.provincia,
-        decoration: const InputDecoration(labelText: 'Provincia', border: OutlineInputBorder()),
-        items: provincias.map((p) => DropdownMenuItem(value: p, child: Text(p.nombre))).toList(),
-        onChanged: (p) { if (p != null) Api.elegirProvincia(p).then((_) => setState(() {})); },
-      );
+  // RECUPERAR paso 1: comprueba que la cuenta exista y pide el SMS.
+  Future<void> recuperarPedirCodigo() async {
+    if (telC.text.trim().length < 8) { snack('Pon tu teléfono'); return; }
+    setState(() => enviando = true);
+    try {
+      final ex = await Api.clienteExiste(telC.text.trim());
+      if (ex['existe'] != true) {
+        if (mounted) setState(() => enviando = false);
+        snack('No tienes cuenta con ese teléfono. Regístrate primero.');
+        return;
+      }
+      await Api.enviarOtp(telC.text.trim());
+      if (mounted) setState(() { paso = 1; enviando = false; });
+    } catch (e) {
+      if (mounted) setState(() => enviando = false);
+      snack('No se pudo enviar el código: $e');
+    }
+  }
+
+  // RECUPERAR paso 2: verifica el código y cambia la contraseña.
+  Future<void> recuperar() async {
+    final codigo = codigoC.text.trim();
+    if (codigo.length < 4) { snack('Escribe el código que te llegó'); return; }
+    if (claveC.text.length < 6) { snack('La contraseña debe tener al menos 6 caracteres'); return; }
+    if (claveC.text != clave2C.text) { snack('Las contraseñas no coinciden'); return; }
+    setState(() => enviando = true);
+    try {
+      await Api.verificarOtp(telC.text.trim(), codigo);
+      await Api.resetCliente(telefono: telC.text.trim(), clave: claveC.text);
+      if (mounted) setState(() { logueado = true; enviando = false; });
+    } catch (e) {
+      if (mounted) setState(() => enviando = false);
+      snack('$e');
+    }
+  }
+
+  // ---- Estilos reutilizables ----
+  Widget _input(TextEditingController c, String label, IconData icon,
+      {bool oculto = false, TextInputType? tipo, bool ojo = true}) {
+    return TextField(
+      controller: c,
+      obscureText: oculto && !verClave,
+      keyboardType: tipo,
+      style: const TextStyle(fontSize: 15),
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon, size: 20, color: CM.navy),
+        filled: true,
+        fillColor: const Color(0xFFF3F5F9),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+        focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: CM.navy, width: 1.6)),
+        suffixIcon: (oculto && ojo)
+            ? IconButton(
+                icon: Icon(verClave ? Icons.visibility_off : Icons.visibility, size: 20),
+                onPressed: () => setState(() => verClave = !verClave))
+            : null,
+      ),
+    );
+  }
 
   Widget _boton(String txt, VoidCallback? fn) => SizedBox(
         width: double.infinity,
+        height: 54,
         child: ElevatedButton(
             style: ElevatedButton.styleFrom(
-                backgroundColor: CM.gold, foregroundColor: CM.navy, padding: const EdgeInsets.all(14)),
+                backgroundColor: CM.navy,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
             onPressed: enviando ? null : fn,
             child: enviando
-                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                : Text(txt, style: const TextStyle(fontSize: 17))),
+                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : Text(txt, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, letterSpacing: .4))),
       );
+
+  Widget _provincia() => Container(
+        decoration: BoxDecoration(
+            color: Colors.white, borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE3E8F0))),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(children: [
+          const Icon(Icons.location_on_outlined, size: 20, color: CM.navy),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<Provincia>(
+                value: Api.provincia,
+                isExpanded: true,
+                icon: const Icon(Icons.keyboard_arrow_down),
+                items: provincias.map((p) => DropdownMenuItem(value: p, child: Text(p.nombre))).toList(),
+                onChanged: (p) { if (p != null) Api.elegirProvincia(p).then((_) => setState(() {})); },
+              ),
+            ),
+          ),
+        ]),
+      );
+
+  Widget _link(String txt, VoidCallback fn, {bool negrita = false}) => TextButton(
+        onPressed: enviando ? null : fn,
+        child: Text(txt,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: CM.navy, fontSize: 13.5, fontWeight: negrita ? FontWeight.bold : FontWeight.w500)),
+      );
+
+  String get _titulo {
+    if (modo == 'registrar') return paso == 0 ? 'Crear cuenta' : 'Verifica tu teléfono';
+    if (modo == 'recuperar') return paso == 0 ? 'Recuperar contraseña' : 'Nueva contraseña';
+    return 'Bienvenido';
+  }
+
+  String get _subtitulo {
+    if (modo == 'registrar') {
+      return paso == 0 ? 'Regístrate una sola vez' : 'Escribe el código que te enviamos por SMS';
+    }
+    if (modo == 'recuperar') {
+      return paso == 0
+          ? 'Te enviaremos un SMS para confirmar tu teléfono'
+          : 'Escribe el código y tu nueva contraseña';
+    }
+    return 'Entra con tu teléfono y contraseña';
+  }
+
+  Widget _cabecera() => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(20, 24, 20, 26),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+              colors: [CM.navyLight, CM.navy], begin: Alignment.topCenter, end: Alignment.bottomCenter),
+        ),
+        child: Column(children: [
+          Container(
+            width: 64,
+            height: 64,
+            decoration: const BoxDecoration(
+                color: CM.gold,
+                shape: BoxShape.circle,
+                boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 12, offset: Offset(0, 4))]),
+            child: const Icon(Icons.local_taxi, color: CM.navy, size: 34),
+          ),
+          const SizedBox(height: 12),
+          const Text('TaxiXpress',
+              style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold, letterSpacing: .5)),
+          const SizedBox(height: 2),
+          const Text('Tu viaje, más cerca', style: TextStyle(color: CM.gold, fontSize: 13)),
+        ]),
+      );
+
+  List<Widget> _contenido() {
+    final l = <Widget>[];
+    l.add(Row(children: [
+      if (modo != 'entrar')
+        IconButton(
+          onPressed: enviando ? null : () => ir('entrar'),
+          icon: const Icon(Icons.arrow_back),
+          color: CM.navy,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(),
+          tooltip: 'Volver',
+        ),
+      if (modo != 'entrar') const SizedBox(width: 8),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_titulo, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: CM.navy)),
+          const SizedBox(height: 2),
+          Text(_subtitulo, style: TextStyle(color: Colors.grey[600], fontSize: 13.5)),
+        ]),
+      ),
+    ]));
+    l.add(const SizedBox(height: 18));
+    l.add(_provincia());
+    l.add(const SizedBox(height: 16));
+
+    if (modo == 'entrar') {
+      l.add(_input(telC, 'Teléfono +53...', Icons.phone, tipo: TextInputType.phone));
+      l.add(const SizedBox(height: 12));
+      l.add(_input(claveC, 'Contraseña', Icons.lock, oculto: true));
+      l.add(const SizedBox(height: 22));
+      l.add(_boton('ENTRAR', login));
+      l.add(const SizedBox(height: 4));
+      l.add(_link('¿Olvidaste tu contraseña?', () => ir('recuperar')));
+      l.add(_link('¿No tienes cuenta? Regístrate', () => ir('registrar'), negrita: true));
+    } else if (modo == 'registrar' && paso == 0) {
+      l.add(_input(nombreC, 'Tu nombre', Icons.person));
+      l.add(const SizedBox(height: 12));
+      l.add(_input(telC, 'Teléfono +53...', Icons.phone, tipo: TextInputType.phone));
+      l.add(const SizedBox(height: 12));
+      l.add(_input(claveC, 'Contraseña (mínimo 6)', Icons.lock, oculto: true));
+      l.add(const SizedBox(height: 12));
+      l.add(_input(clave2C, 'Repetir contraseña', Icons.lock_outline, oculto: true, ojo: false));
+      l.add(const SizedBox(height: 22));
+      l.add(_boton('ENVIAR CÓDIGO', registrarPedirCodigo));
+      l.add(const SizedBox(height: 8));
+      l.add(const Text('Te enviaremos un código por SMS. Solo hace falta una vez.',
+          style: TextStyle(color: Colors.grey, fontSize: 12), textAlign: TextAlign.center));
+      l.add(const SizedBox(height: 4));
+      l.add(_link('¿Ya tienes cuenta? Entra', () => ir('entrar')));
+    } else if (modo == 'registrar' && paso == 1) {
+      l.add(_input(codigoC, 'Código de 6 dígitos', Icons.sms, tipo: TextInputType.number));
+      l.add(const SizedBox(height: 22));
+      l.add(_boton('VERIFICAR Y CREAR CUENTA', registrar));
+      l.add(const SizedBox(height: 4));
+      l.add(_link('Cambiar número', () => setState(() => paso = 0)));
+    } else if (modo == 'recuperar' && paso == 0) {
+      l.add(_input(telC, 'Teléfono +53...', Icons.phone, tipo: TextInputType.phone));
+      l.add(const SizedBox(height: 22));
+      l.add(_boton('ENVIAR CÓDIGO', recuperarPedirCodigo));
+      l.add(const SizedBox(height: 4));
+      l.add(_link('Volver a Entrar', () => ir('entrar')));
+    } else {
+      l.add(_input(codigoC, 'Código de 6 dígitos', Icons.sms, tipo: TextInputType.number));
+      l.add(const SizedBox(height: 12));
+      l.add(_input(claveC, 'Nueva contraseña (mínimo 6)', Icons.lock, oculto: true));
+      l.add(const SizedBox(height: 12));
+      l.add(_input(clave2C, 'Repetir contraseña', Icons.lock_outline, oculto: true, ojo: false));
+      l.add(const SizedBox(height: 22));
+      l.add(_boton('CAMBIAR CONTRASEÑA', recuperar));
+      l.add(const SizedBox(height: 4));
+      l.add(_link('Cambiar número', () => setState(() => paso = 0)));
+    }
+    return l;
+  }
 
   @override
   Widget build(BuildContext context) {
     if (cargando) return const Scaffold(body: Center(child: CircularProgressIndicator()));
     if (logueado) return const Home();
-    final esEntrar = modo == 'entrar' && paso == 0;
     return Scaffold(
-      appBar: AppBar(title: const Text('TaxiXpress'),
-          backgroundColor: CM.navy, foregroundColor: Colors.white),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+      backgroundColor: CM.navy,
+      body: SafeArea(
         child: Column(children: [
-          const SizedBox(height: 16),
-          const Text('Bienvenido', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 4),
-          Text(esEntrar
-              ? 'Entra con tu teléfono y contraseña'
-              : (paso == 0 ? 'Crea tu cuenta (una sola vez)' : 'Escribe el código que te enviamos por SMS'),
-              textAlign: TextAlign.center),
-          const SizedBox(height: 16),
-          _campoProvincia(),
-          if (paso == 0) ...[
-            const SizedBox(height: 12),
-            SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'entrar', label: Text('Entrar'), icon: Icon(Icons.login)),
-                ButtonSegment(value: 'registrar', label: Text('Registrarse'), icon: Icon(Icons.person_add)),
-              ],
-              selected: {modo},
-              onSelectionChanged: (s) => setState(() { modo = s.first; paso = 0; }),
+          _cabecera(),
+          Expanded(
+            child: Container(
+              width: double.infinity,
+              decoration: const BoxDecoration(
+                  color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 26),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _contenido()),
+              ),
             ),
-            const SizedBox(height: 16),
-          ] else
-            const SizedBox(height: 16),
-          if (esEntrar) ...[
-            TextField(
-                controller: telC,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                    labelText: 'Teléfono +53...', border: OutlineInputBorder(), prefixIcon: Icon(Icons.phone))),
-            const SizedBox(height: 8),
-            TextField(
-                controller: claveC,
-                obscureText: !verClave,
-                decoration: InputDecoration(
-                    labelText: 'Contraseña', border: const OutlineInputBorder(), prefixIcon: const Icon(Icons.lock),
-                    suffixIcon: IconButton(
-                        icon: Icon(verClave ? Icons.visibility_off : Icons.visibility),
-                        onPressed: () => setState(() => verClave = !verClave)))),
-            const SizedBox(height: 14),
-            _boton('ENTRAR', login),
-            const SizedBox(height: 8),
-            TextButton(
-                onPressed: () => setState(() { modo = 'registrar'; paso = 0; }),
-                child: const Text('¿No tienes cuenta? Regístrate')),
-          ] else if (modo == 'registrar' && paso == 0) ...[
-            TextField(
-                controller: nombreC,
-                decoration: const InputDecoration(
-                    labelText: 'Tu nombre', border: OutlineInputBorder(), prefixIcon: Icon(Icons.person))),
-            const SizedBox(height: 8),
-            TextField(
-                controller: telC,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                    labelText: 'Teléfono +53...', border: OutlineInputBorder(), prefixIcon: Icon(Icons.phone))),
-            const SizedBox(height: 8),
-            TextField(
-                controller: claveC,
-                obscureText: !verClave,
-                decoration: InputDecoration(
-                    labelText: 'Contraseña (mínimo 6)', border: const OutlineInputBorder(), prefixIcon: const Icon(Icons.lock),
-                    suffixIcon: IconButton(
-                        icon: Icon(verClave ? Icons.visibility_off : Icons.visibility),
-                        onPressed: () => setState(() => verClave = !verClave)))),
-            const SizedBox(height: 14),
-            _boton('ENVIAR CÓDIGO', pedirCodigo),
-            const SizedBox(height: 10),
-            const Text('Te enviaremos un código por SMS para confirmar tu teléfono. Solo hace falta una vez.',
-                style: TextStyle(color: Colors.grey, fontSize: 12), textAlign: TextAlign.center),
-          ] else ...[
-            TextField(
-                controller: codigoC,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Código de 6 dígitos', border: OutlineInputBorder())),
-            const SizedBox(height: 14),
-            _boton('VERIFICAR Y CREAR CUENTA', registrar),
-            TextButton(
-                onPressed: enviando ? null : () => setState(() => paso = 0),
-                child: const Text('Cambiar número')),
-          ],
-          const SizedBox(height: 24),
+          ),
         ]),
       ),
     );
