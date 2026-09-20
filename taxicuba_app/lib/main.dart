@@ -53,10 +53,13 @@ class Puerta extends StatefulWidget {
 class _PuertaState extends State<Puerta> {
   bool cargando = true;
   bool logueado = false;
-  int paso = 0; // 0 = datos, 1 = código SMS
+  String modo = 'entrar'; // 'entrar' | 'registrar'
+  int paso = 0; // 0 = datos, 1 = código SMS (solo al registrarse)
   bool enviando = false;
+  bool verClave = false;
   final nombreC = TextEditingController();
   final telC = TextEditingController(text: '+53');
+  final claveC = TextEditingController();
   final codigoC = TextEditingController();
   @override
   void initState() {
@@ -81,38 +84,15 @@ class _PuertaState extends State<Puerta> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
   }
 
-  // Paso 1: pide el código por SMS.
-  Future<void> entrar() async {
-    if (nombreC.text.trim().isEmpty || telC.text.trim().length < 8) {
-      snack('Pon tu nombre y teléfono');
+  // ENTRAR: teléfono + contraseña, sin código (ya está registrado).
+  Future<void> login() async {
+    if (telC.text.trim().length < 8 || claveC.text.isEmpty) {
+      snack('Pon tu teléfono y tu contraseña');
       return;
     }
     setState(() => enviando = true);
     try {
-      await Api.enviarOtp(telC.text.trim());
-      if (mounted) setState(() { paso = 1; enviando = false; });
-    } catch (e) {
-      // Si el SMS no está disponible, intenta entrar directo (el backend decide
-      // si hace falta el código). Cuando el OTP es obligatorio, esto fallará y
-      // el usuario tendrá que reintentar el envío.
-      try {
-        await Api.entrar(nombre: nombreC.text.trim(), telefono: telC.text.trim());
-        if (mounted) setState(() { logueado = true; enviando = false; });
-      } catch (e2) {
-        if (mounted) setState(() => enviando = false);
-        snack('No se pudo enviar el código: $e');
-      }
-    }
-  }
-
-  // Paso 2: comprueba el código y entra.
-  Future<void> verificar() async {
-    final codigo = codigoC.text.trim();
-    if (codigo.length < 4) { snack('Escribe el código que te llegó'); return; }
-    setState(() => enviando = true);
-    try {
-      await Api.verificarOtp(telC.text.trim(), codigo);
-      await Api.entrar(nombre: nombreC.text.trim(), telefono: telC.text.trim());
+      await Api.loginCliente(telefono: telC.text.trim(), clave: claveC.text);
       if (mounted) setState(() { logueado = true; enviando = false; });
     } catch (e) {
       if (mounted) setState(() => enviando = false);
@@ -120,59 +100,153 @@ class _PuertaState extends State<Puerta> {
     }
   }
 
+  // REGISTRO paso 1: valida los datos y pide el código por SMS.
+  Future<void> pedirCodigo() async {
+    if (nombreC.text.trim().isEmpty || telC.text.trim().length < 8) {
+      snack('Pon tu nombre y teléfono');
+      return;
+    }
+    if (claveC.text.length < 6) {
+      snack('La contraseña debe tener al menos 6 caracteres');
+      return;
+    }
+    setState(() => enviando = true);
+    try {
+      await Api.enviarOtp(telC.text.trim());
+      if (mounted) setState(() { paso = 1; enviando = false; });
+    } catch (e) {
+      if (mounted) setState(() => enviando = false);
+      snack('No se pudo enviar el código: $e');
+    }
+  }
+
+  // REGISTRO paso 2: verifica el código y crea la cuenta (una sola vez).
+  Future<void> registrar() async {
+    final codigo = codigoC.text.trim();
+    if (codigo.length < 4) { snack('Escribe el código que te llegó'); return; }
+    setState(() => enviando = true);
+    try {
+      await Api.verificarOtp(telC.text.trim(), codigo);
+      await Api.registrarCliente(
+          nombre: nombreC.text.trim(), telefono: telC.text.trim(), clave: claveC.text);
+      if (mounted) setState(() { logueado = true; enviando = false; });
+    } catch (e) {
+      if (mounted) setState(() => enviando = false);
+      snack('$e');
+    }
+  }
+
+  Widget _campoProvincia() => DropdownButtonFormField<Provincia>(
+        initialValue: Api.provincia,
+        decoration: const InputDecoration(labelText: 'Provincia', border: OutlineInputBorder()),
+        items: provincias.map((p) => DropdownMenuItem(value: p, child: Text(p.nombre))).toList(),
+        onChanged: (p) { if (p != null) Api.elegirProvincia(p).then((_) => setState(() {})); },
+      );
+
+  Widget _boton(String txt, VoidCallback? fn) => SizedBox(
+        width: double.infinity,
+        child: ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: CM.gold, foregroundColor: CM.navy, padding: const EdgeInsets.all(14)),
+            onPressed: enviando ? null : fn,
+            child: enviando
+                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                : Text(txt, style: const TextStyle(fontSize: 17))),
+      );
+
   @override
   Widget build(BuildContext context) {
     if (cargando) return const Scaffold(body: Center(child: CircularProgressIndicator()));
     if (logueado) return const Home();
+    final esEntrar = modo == 'entrar' && paso == 0;
     return Scaffold(
       appBar: AppBar(title: const Text('TaxiXpress'),
           backgroundColor: CM.navy, foregroundColor: Colors.white),
-      body: Padding(padding: const EdgeInsets.all(16),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
         child: Column(children: [
-          const SizedBox(height: 20),
-          const Text('Bienvenido', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-          Text(paso == 0 ? 'Pon tus datos para pedir taxi' : 'Escribe el código que te enviamos por SMS'),
           const SizedBox(height: 16),
+          const Text('Bienvenido', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 4),
+          Text(esEntrar
+              ? 'Entra con tu teléfono y contraseña'
+              : (paso == 0 ? 'Crea tu cuenta (una sola vez)' : 'Escribe el código que te enviamos por SMS'),
+              textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          _campoProvincia(),
           if (paso == 0) ...[
-            DropdownButtonFormField<Provincia>(
-              initialValue: Api.provincia,
-              decoration: const InputDecoration(labelText: 'Provincia', border: OutlineInputBorder()),
-              items: provincias.map((p) => DropdownMenuItem(value: p, child: Text(p.nombre))).toList(),
-              onChanged: (p) { if (p != null) Api.elegirProvincia(p).then((_) => setState((){})); },
+            const SizedBox(height: 12),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'entrar', label: Text('Entrar'), icon: Icon(Icons.login)),
+                ButtonSegment(value: 'registrar', label: Text('Registrarse'), icon: Icon(Icons.person_add)),
+              ],
+              selected: {modo},
+              onSelectionChanged: (s) => setState(() { modo = s.first; paso = 0; }),
             ),
-            const SizedBox(height: 12),
-            TextField(controller: nombreC, decoration: const InputDecoration(labelText: 'Tu nombre', border: OutlineInputBorder())),
+            const SizedBox(height: 16),
+          ] else
+            const SizedBox(height: 16),
+          if (esEntrar) ...[
+            TextField(
+                controller: telC,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                    labelText: 'Teléfono +53...', border: OutlineInputBorder(), prefixIcon: Icon(Icons.phone))),
             const SizedBox(height: 8),
-            TextField(controller: telC, decoration: const InputDecoration(labelText: 'Teléfono +53...', border: OutlineInputBorder()),
-                keyboardType: TextInputType.phone),
-            const SizedBox(height: 12),
-            SizedBox(width: double.infinity,
-              child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: CM.gold, foregroundColor: CM.navy,
-                    padding: const EdgeInsets.all(14)),
-                  onPressed: enviando ? null : entrar,
-                  child: enviando
-                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Text('ENVIAR CÓDIGO', style: TextStyle(fontSize: 17)))),
-            const SizedBox(height: 12),
-            const Text('Te enviaremos un código por SMS para confirmar tu teléfono. La foto de perfil es opcional (dentro, en Mi perfil).',
+            TextField(
+                controller: claveC,
+                obscureText: !verClave,
+                decoration: InputDecoration(
+                    labelText: 'Contraseña', border: const OutlineInputBorder(), prefixIcon: const Icon(Icons.lock),
+                    suffixIcon: IconButton(
+                        icon: Icon(verClave ? Icons.visibility_off : Icons.visibility),
+                        onPressed: () => setState(() => verClave = !verClave)))),
+            const SizedBox(height: 14),
+            _boton('ENTRAR', login),
+            const SizedBox(height: 8),
+            TextButton(
+                onPressed: () => setState(() { modo = 'registrar'; paso = 0; }),
+                child: const Text('¿No tienes cuenta? Regístrate')),
+          ] else if (modo == 'registrar' && paso == 0) ...[
+            TextField(
+                controller: nombreC,
+                decoration: const InputDecoration(
+                    labelText: 'Tu nombre', border: OutlineInputBorder(), prefixIcon: Icon(Icons.person))),
+            const SizedBox(height: 8),
+            TextField(
+                controller: telC,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                    labelText: 'Teléfono +53...', border: OutlineInputBorder(), prefixIcon: Icon(Icons.phone))),
+            const SizedBox(height: 8),
+            TextField(
+                controller: claveC,
+                obscureText: !verClave,
+                decoration: InputDecoration(
+                    labelText: 'Contraseña (mínimo 6)', border: const OutlineInputBorder(), prefixIcon: const Icon(Icons.lock),
+                    suffixIcon: IconButton(
+                        icon: Icon(verClave ? Icons.visibility_off : Icons.visibility),
+                        onPressed: () => setState(() => verClave = !verClave)))),
+            const SizedBox(height: 14),
+            _boton('ENVIAR CÓDIGO', pedirCodigo),
+            const SizedBox(height: 10),
+            const Text('Te enviaremos un código por SMS para confirmar tu teléfono. Solo hace falta una vez.',
                 style: TextStyle(color: Colors.grey, fontSize: 12), textAlign: TextAlign.center),
           ] else ...[
-            TextField(controller: codigoC, keyboardType: TextInputType.number,
+            TextField(
+                controller: codigoC,
+                keyboardType: TextInputType.number,
                 decoration: const InputDecoration(labelText: 'Código de 6 dígitos', border: OutlineInputBorder())),
-            const SizedBox(height: 12),
-            SizedBox(width: double.infinity,
-              child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: CM.gold, foregroundColor: CM.navy,
-                    padding: const EdgeInsets.all(14)),
-                  onPressed: enviando ? null : verificar,
-                  child: enviando
-                      ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Text('VERIFICAR Y ENTRAR', style: TextStyle(fontSize: 17)))),
-            TextButton(onPressed: enviando ? null : () => setState(() => paso = 0),
+            const SizedBox(height: 14),
+            _boton('VERIFICAR Y CREAR CUENTA', registrar),
+            TextButton(
+                onPressed: enviando ? null : () => setState(() => paso = 0),
                 child: const Text('Cambiar número')),
           ],
-        ])),
+          const SizedBox(height: 24),
+        ]),
+      ),
     );
   }
 }

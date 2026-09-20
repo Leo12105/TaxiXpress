@@ -91,6 +91,8 @@ for (const sql of [
   `CREATE TABLE IF NOT EXISTS vehiculos(id INTEGER PRIMARY KEY AUTOINCREMENT, driverId TEXT, categoria TEXT, marca TEXT, modelo TEXT, color TEXT, chapa TEXT, foto TEXT, foto_matricula TEXT, foto_chofer TEXT, aprobado INTEGER DEFAULT 0, rechazado INTEGER DEFAULT 0, motivo TEXT, activo INTEGER DEFAULT 0, creado INTEGER)`,
   'ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 0',
   'ALTER TABLE drivers ADD COLUMN token_version INTEGER DEFAULT 0',
+  'ALTER TABLE users ADD COLUMN clave_hash TEXT',
+  'ALTER TABLE users ADD COLUMN clave_salt TEXT',
 ]) { try { db.exec(sql); } catch (_) {} }
 
 // Migración "Mi Garaje": cada chofer existente recibe su vehículo de inscripción
@@ -408,6 +410,44 @@ app.post('/auth/cliente', limitar(20, 60 * 60 * 1000, (r) => normTel(r.body && r
   db.prepare(`INSERT INTO users(id,nombre,telefono,rol,creado) VALUES(?,?,?,'cliente',?)
     ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre,telefono=excluded.telefono`)
     .run(uid, nombre, telefono, Date.now());
+  res.json({ token: token(uid, 'cliente'), uid });
+});
+
+// Registro de cliente (una sola vez): nombre + teléfono + contraseña.
+// El teléfono debe estar verificado por el código SMS.
+app.post('/auth/cliente/registro', limitar(10, 60 * 60 * 1000, (r) => normTel(r.body && r.body.telefono)), (req, res) => {
+  const telefono = normTel(req.body.telefono);
+  const nombre = String(req.body.nombre || '').trim();
+  const clave = String(req.body.clave || '');
+  if (!telefono) return res.status(400).json({ error: 'falta telefono' });
+  if (!nombre) return res.status(400).json({ error: 'Escribe tu nombre' });
+  if (clave.length < 6) return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres' });
+  if (!telefonoVerificado(telefono))
+    return res.status(401).json({ error: 'Verifica tu teléfono con el código SMS antes de registrarte.', requiere_otp: true });
+  const uid = 't_' + telefono.replace(/\D/g, '');
+  const existente = db.prepare('SELECT id, clave_hash FROM users WHERE id=?').get(uid);
+  if (existente && existente.clave_hash)
+    return res.status(409).json({ error: 'Ya tienes una cuenta con ese teléfono. Entra con tu contraseña.' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(clave, salt, 32).toString('hex');
+  db.prepare(`INSERT INTO users(id,nombre,telefono,rol,clave_hash,clave_salt,creado) VALUES(?,?,?,'cliente',?,?,?)
+    ON CONFLICT(id) DO UPDATE SET nombre=excluded.nombre, telefono=excluded.telefono, clave_hash=excluded.clave_hash, clave_salt=excluded.clave_salt`)
+    .run(uid, nombre, telefono, hash, salt, Date.now());
+  res.json({ token: token(uid, 'cliente'), uid });
+});
+
+// Entrada de cliente: teléfono + contraseña (sin código SMS, ya está registrado).
+app.post('/auth/cliente/login', limitar(10, 10 * 60 * 1000, (r) => normTel(r.body && r.body.telefono)), (req, res) => {
+  const telefono = normTel(req.body.telefono);
+  const clave = String(req.body.clave || '');
+  if (!telefono) return res.status(400).json({ error: 'falta telefono' });
+  const uid = 't_' + telefono.replace(/\D/g, '');
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(uid);
+  if (!u) return res.status(404).json({ error: 'No tienes cuenta con ese teléfono. Regístrate primero.' });
+  if (!u.clave_hash || !u.clave_salt)
+    return res.status(401).json({ error: 'Tu cuenta no tiene contraseña todavía. Regístrate de nuevo para crearla.' });
+  const h = crypto.scryptSync(clave, u.clave_salt, 32).toString('hex');
+  if (h !== u.clave_hash) return res.status(401).json({ error: 'contraseña incorrecta' });
   res.json({ token: token(uid, 'cliente'), uid });
 });
 

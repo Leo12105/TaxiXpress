@@ -79,6 +79,29 @@ class Api {
     await guardarToken(j['token']);
   }
 
+  // Registro de cliente (una sola vez): nombre + teléfono + contraseña.
+  // El backend exige que el teléfono esté verificado con el código SMS.
+  static Future<void> registrarCliente(
+      {required String nombre, required String telefono, required String clave}) async {
+    final r = await http.post(Uri.parse('$base/auth/cliente/registro'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({'nombre': nombre, 'telefono': telefono, 'clave': clave}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw (j['error'] ?? 'no se pudo registrar');
+    await guardarToken(j['token']);
+  }
+
+  // Entrada de cliente: teléfono + contraseña (sin código SMS, ya está registrado).
+  static Future<void> loginCliente(
+      {required String telefono, required String clave}) async {
+    final r = await http.post(Uri.parse('$base/auth/cliente/login'),
+        headers: {'Content-Type': 'application/json'},
+        body: json.encode({'telefono': telefono, 'clave': clave}));
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw (j['error'] ?? 'no se pudo entrar');
+    await guardarToken(j['token']);
+  }
+
   // Envía el código de verificación por SMS al teléfono.
   static Future<void> enviarOtp(String telefono) async {
     final r = await http.post(Uri.parse('$base/otp/enviar'),
