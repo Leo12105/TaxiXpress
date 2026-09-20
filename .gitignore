@@ -24,6 +24,9 @@
 .DS_Store
 Thumbs.db
 
+# Herramientas locales
+.playwright-cli/
+
 # Despliegue local (no forma parte del código del producto)
 docker-compose.yml
 nginx/
