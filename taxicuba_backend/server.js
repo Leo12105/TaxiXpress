@@ -1437,7 +1437,7 @@ app.get('/admin/version-admin', (req, res) => {
   try { nov = JSON.parse(cfg('novedades_admin', '[]')); } catch (_) {}
   res.json({
     version: cfg('version_admin', '1.0.0'),
-    url: 'https://taxixpress.solution-webs.com/api/admin/apk',
+    url: cfg('url_admin', 'https://taxixpress.solution-webs.com/api/admin/apk'),
     obligatoria: cfg('obligatoria_admin', '1') === '1',
     novedades: Array.isArray(nov) ? nov : [],
   });
