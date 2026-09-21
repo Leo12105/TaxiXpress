@@ -255,6 +255,10 @@ app.get('/admin/apk', (req, res) => {
   if (k !== (process.env.ADMIN_KEY || 'admin123')) return res.status(403).send('No autorizado');
   res.sendFile(__dirname + '/taxixpress-admin.apk');
 });
+// Descarga de la app de operadores (se comparte solo con los operadores).
+app.get('/operadores/apk', (req, res) => {
+  res.sendFile(__dirname + '/taxixpress-operadores.apk');
+});
 app.get('/tarifas', (req, res) => {
   const b = db.prepare("SELECT valor FROM config WHERE clave='base'").get().valor;
   const p = db.prepare("SELECT valor FROM config WHERE clave='precioKm'").get().valor;
