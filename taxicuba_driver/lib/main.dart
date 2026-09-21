@@ -19,6 +19,7 @@ import 'splash.dart';
 // Identidad TaxiXpress
 class CM {
   static const navy = Color(0xFF0A1E3C);
+  static const navyLight = Color(0xFF14305C);
   static const gold = Color(0xFFFFC107);
 }
 
@@ -142,28 +143,94 @@ class _PuertaChoferState extends State<PuertaChofer> {
 
   void _snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
-  Future<void> enviarOtp() async {
-    if (reg.tel.text.trim().length < 8) { _snack('Pon tu teléfono primero (+53...)'); return; }
+  // Valida todo y, si está bien, envía el SMS y abre la ventana del código.
+  Future<void> verificarCuenta() async {
+    final faltan = <String>[];
+    if (reg.nombre.text.trim().isEmpty) faltan.add('nombre');
+    if (reg.tel.text.trim().length < 8) faltan.add('teléfono');
+    if (reg.clave.text.trim().length < 6) faltan.add('contraseña (mínimo 6)');
+    if (reg.clave2.text.trim().isEmpty) faltan.add('confirmar contraseña');
+    if (reg.categoria == null) faltan.add('tipo de vehículo');
+    if (reg.marca.text.trim().isEmpty) faltan.add('marca');
+    if (reg.modelo.text.trim().isEmpty) faltan.add('modelo');
+    if (reg.chapa.text.trim().isEmpty) faltan.add('matrícula');
+    if (faltan.isNotEmpty) { _snack('Falta completar: ${faltan.join(', ')}'); return; }
+    if (reg.clave.text != reg.clave2.text) { _snack('Las contraseñas no coinciden'); return; }
+    final faltanFotos = <String>[];
+    if (reg.fotoPerfil == null) faltanFotos.add('foto de perfil');
+    if (reg.licFrente == null) faltanFotos.add('licencia (frente)');
+    if (reg.licAtras == null) faltanFotos.add('licencia (atrás)');
+    if (reg.fotoCarro == null) faltanFotos.add('foto del vehículo');
+    if (reg.fotoMatricula == null) faltanFotos.add('foto de la matrícula');
+    if (faltanFotos.isNotEmpty) { _snack('Falta subir: ${faltanFotos.join(', ')}'); return; }
+
     setState(() => enviandoOtp = true);
     try {
       await ApiChofer.enviarOtp(reg.tel.text.trim());
-      _snack('Código enviado por SMS. Revisa tu teléfono.');
     } catch (e) {
+      if (mounted) setState(() => enviandoOtp = false);
       _snack('No se pudo enviar el SMS: $e');
+      return;
     }
+    if (!mounted) return;
     setState(() => enviandoOtp = false);
+    _dialogoCodigo();
   }
 
-  Future<void> verificarOtp() async {
-    if (codigoC.text.trim().length < 4) { _snack('Escribe el código que llegó por SMS'); return; }
-    try {
-      await ApiChofer.verificarOtp(reg.tel.text.trim(), codigoC.text.trim());
-      setState(() => telVerificado = true);
-      _snack('Teléfono verificado ✅');
-    } catch (e) {
-      setState(() => telVerificado = false);
-      _snack('$e');
-    }
+  // Ventana para introducir el código enviado por SMS.
+  void _dialogoCodigo() {
+    codigoC.clear();
+    bool verificando = false;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Text('Introducir código enviado por SMS',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: CM.navy)),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('Te enviamos un código al ${reg.tel.text.trim()}.',
+                style: const TextStyle(color: Colors.grey, fontSize: 13)),
+            const SizedBox(height: 14),
+            TextField(
+                controller: codigoC,
+                keyboardType: TextInputType.number,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Código de 6 dígitos', border: OutlineInputBorder())),
+          ]),
+          actions: [
+            TextButton(
+                onPressed: verificando ? null : () => Navigator.pop(ctx),
+                child: const Text('Cancelar')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white),
+              onPressed: verificando
+                  ? null
+                  : () async {
+                      final codigo = codigoC.text.trim();
+                      if (codigo.length < 4) { _snack('Escribe el código que llegó por SMS'); return; }
+                      setD(() => verificando = true);
+                      try {
+                        await ApiChofer.verificarOtp(reg.tel.text.trim(), codigo);
+                      } catch (e) {
+                        setD(() => verificando = false);
+                        _snack('$e');
+                        return;
+                      }
+                      if (!mounted) return;
+                      telVerificado = true;
+                      Navigator.pop(ctx);
+                      await enviarSolicitud();
+                    },
+              child: verificando
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Text('Aceptar'),
+            ),
+          ],
+        );
+      }),
+    );
   }
 
   Future<void> enviarSolicitud() async {
@@ -248,172 +315,231 @@ class _PuertaChoferState extends State<PuertaChofer> {
       );
     }
     return Scaffold(
-      appBar: AppBar(title: const Text('TaxiXpress Conductores'),
-          backgroundColor: CM.navy, foregroundColor: Colors.white),
-      body: SingleChildScrollView(padding: const EdgeInsets.all(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(child: ChoiceChip(label: const Text('Registro'),
-              selected: esRegistro, onSelected: (_) => setState(() => esRegistro = true))),
-            const SizedBox(width: 8),
-            Expanded(child: ChoiceChip(label: const Text('Entrar'),
-              selected: !esRegistro, onSelected: (_) => setState(() => esRegistro = false))),
-          ]),
-          const SizedBox(height: 16),
-          DropdownButtonFormField<Provincia>(
-            initialValue: ApiChofer.provincia,
-            decoration: const InputDecoration(labelText: 'Provincia', border: OutlineInputBorder()),
-            items: provincias.map((p) => DropdownMenuItem(value: p, child: Text(p.nombre))).toList(),
-            onChanged: (p) { if (p != null) ApiChofer.elegirProvincia(p).then((_) => setState((){})); },
-          ),
-          const SizedBox(height: 16),
-          if (!esRegistro) ...[
-            const Text('Entra con tu teléfono y contraseña',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: CM.navy)),
-            const SizedBox(height: 8),
-            TextField(controller: loginTelC, decoration: const InputDecoration(labelText: 'Teléfono +53', border: OutlineInputBorder()),
-                keyboardType: TextInputType.phone),
-            const SizedBox(height: 10),
-            TextField(controller: loginClaveC, obscureText: !verClave,
-                decoration: InputDecoration(
-                  labelText: 'Contraseña',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    tooltip: verClave ? 'Ocultar' : 'Mostrar',
-                    icon: Icon(verClave ? Icons.visibility_off : Icons.visibility, color: CM.navy),
-                    onPressed: () => setState(() => verClave = !verClave),
-                  ),
-                ),
-                onSubmitted: (_) => entrar()),
-            const SizedBox(height: 12),
-            SizedBox(width: double.infinity, child: ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white,
-                padding: const EdgeInsets.all(14)),
-              onPressed: entrar, child: const Text('ENTRAR', style: TextStyle(fontSize: 17)))),
-          ] else ...[
-            const Text('Solicita tu cuenta de chofer',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: CM.navy)),
-            const SizedBox(height: 4),
-            const Text('Completa tus datos, sube tus documentos y los de tu vehículo.',
-                style: TextStyle(color: Colors.grey, fontSize: 13)),
-            const SizedBox(height: 14),
-
-            // ---- Foto de perfil ----
-            Center(child: InkWell(onTap: () async {
-              final p = await elegirImagen();
-              if (p != null) setState(() => reg.fotoPerfil = p);
-            }, child: Column(children: [
-              CircleAvatar(radius: 46,
-                backgroundImage: reg.fotoPerfil != null ? FileImage(File(reg.fotoPerfil!)) : null,
-                child: reg.fotoPerfil == null ? const Icon(Icons.person, size: 42, color: Colors.grey) : null),
-              const SizedBox(height: 4),
-              Text(reg.fotoPerfil == null ? 'Foto de perfil *' : 'Cambiar foto',
-                style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
-            ]))),
-            const SizedBox(height: 16),
-
-            TextField(controller: reg.nombre, decoration: const InputDecoration(labelText: 'Nombre completo *', border: OutlineInputBorder())),
-            const SizedBox(height: 10),
-            TextField(controller: reg.tel, decoration: const InputDecoration(labelText: 'Teléfono +53 *', border: OutlineInputBorder()),
-                keyboardType: TextInputType.phone),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: telVerificado ? Colors.green.withOpacity(0.08) : const Color(0xFFF1F5F9),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: telVerificado ? Colors.green : Colors.grey.shade300),
+      backgroundColor: CM.navy,
+      body: SafeArea(
+        child: Column(children: [
+          _cabecera(),
+          Expanded(
+            child: Container(
+              width: double.infinity,
+              decoration: const BoxDecoration(
+                  color: Colors.white, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 26),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _contenido()),
               ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Icon(telVerificado ? Icons.verified : Icons.sms_outlined, color: telVerificado ? Colors.green : CM.navy),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(telVerificado ? 'Teléfono verificado' : 'Verifica tu teléfono por SMS',
-                      style: TextStyle(fontWeight: FontWeight.bold, color: telVerificado ? Colors.green : CM.navy))),
-                ]),
-                if (!telVerificado) ...[
-                  const SizedBox(height: 8),
-                  SizedBox(width: double.infinity, child: OutlinedButton.icon(
-                    onPressed: enviandoOtp ? null : enviarOtp,
-                    icon: enviandoOtp
-                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.send, size: 18),
-                    label: const Text('Enviar código'))),
-                  const SizedBox(height: 8),
-                  Row(children: [
-                    Expanded(child: TextField(controller: codigoC, keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(labelText: 'Código de 6 dígitos', border: OutlineInputBorder()))),
-                    const SizedBox(width: 8),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white, padding: const EdgeInsets.all(16)),
-                      onPressed: verificarOtp, child: const Text('Verificar')),
-                  ]),
-                ],
-              ]),
             ),
-            const SizedBox(height: 10),
-            TextField(controller: reg.clave, obscureText: !verClave,
-                decoration: InputDecoration(
-                  labelText: 'Contraseña (mínimo 6) *',
-                  helperText: 'La usarás para entrar a tu cuenta',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    tooltip: verClave ? 'Ocultar' : 'Mostrar',
-                    icon: Icon(verClave ? Icons.visibility_off : Icons.visibility, color: CM.navy),
-                    onPressed: () => setState(() => verClave = !verClave),
-                  ),
-                )),
-            const SizedBox(height: 10),
-            TextField(controller: reg.clave2, obscureText: !verClave,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: 'Confirmar contraseña *',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: reg.clave2.text.isEmpty
-                      ? null
-                      : Icon(
-                          reg.clave.text == reg.clave2.text ? Icons.check_circle : Icons.cancel,
-                          color: reg.clave.text == reg.clave2.text ? Colors.green : Colors.red),
-                )),
-            if (reg.clave2.text.isNotEmpty && reg.clave.text != reg.clave2.text)
-              const Padding(padding: EdgeInsets.only(top: 4),
-                child: Text('Las contraseñas no coinciden',
-                    style: TextStyle(color: Colors.red, fontSize: 12.5))),
-            const SizedBox(height: 16),
-
-            // ---- Sección: Documentos ----
-            _seccion(
-              titulo: 'Documentos',
-              subtitulo: 'Licencia de conducción (frente y atrás)',
-              completo: reg.licFrente != null && reg.licAtras != null,
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => DocumentosChofer(reg: reg, onCambio: () => setState(() {})))),
-            ),
-            const SizedBox(height: 10),
-            // ---- Sección: Vehículo ----
-            _seccion(
-              titulo: 'Datos del vehículo',
-              subtitulo: 'Tipo, marca, modelo, color, matrícula y fotos',
-              completo: reg.categoria != null && reg.marca.text.trim().isNotEmpty &&
-                        reg.modelo.text.trim().isNotEmpty &&
-                        reg.chapa.text.trim().isNotEmpty && reg.fotoCarro != null &&
-                        reg.fotoMatricula != null,
-              onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => VehiculoChofer(reg: reg, onCambio: () => setState(() {})))),
-            ),
-            const SizedBox(height: 18),
-
-            SizedBox(width: double.infinity,
-              child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: CM.gold, foregroundColor: CM.navy,
-                    padding: const EdgeInsets.all(15)),
-                  onPressed: enviando ? null : enviarSolicitud,
-                  child: Text(enviando ? 'ENVIANDO...' : 'ENVIAR SOLICITUD',
-                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)))),
-          ],
-        ])),
+          ),
+        ]),
+      ),
     );
   }
+
+  Widget _cabecera() => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(20, 24, 20, 26),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+              colors: [CM.navyLight, CM.navy], begin: Alignment.topCenter, end: Alignment.bottomCenter),
+        ),
+        child: Column(children: [
+          Container(
+            width: 64,
+            height: 64,
+            decoration: const BoxDecoration(
+                color: CM.gold,
+                shape: BoxShape.circle,
+                boxShadow: [BoxShadow(color: Colors.black26, blurRadius: 12, offset: Offset(0, 4))]),
+            child: const Icon(Icons.local_taxi, color: CM.navy, size: 34),
+          ),
+          const SizedBox(height: 12),
+          const Text('TaxiXpress',
+              style: TextStyle(color: Colors.white, fontSize: 26, fontWeight: FontWeight.bold, letterSpacing: .5)),
+          const SizedBox(height: 2),
+          const Text('Conductores', style: TextStyle(color: CM.gold, fontSize: 13, fontWeight: FontWeight.w600)),
+        ]),
+      );
+
+  List<Widget> _contenido() {
+    final l = <Widget>[];
+    l.add(Row(children: [
+      if (esRegistro)
+        IconButton(
+          onPressed: enviando ? null : () => setState(() => esRegistro = false),
+          icon: const Icon(Icons.arrow_back),
+          color: CM.navy,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(),
+          tooltip: 'Volver',
+        ),
+      if (esRegistro) const SizedBox(width: 8),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(esRegistro ? 'Solicita tu cuenta de chofer' : 'Entrar',
+              style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold, color: CM.navy)),
+          const SizedBox(height: 2),
+          Text(
+              esRegistro
+                  ? 'Completa tus datos, sube tus documentos y los de tu vehículo.'
+                  : 'Entra con tu teléfono y contraseña',
+              style: TextStyle(color: Colors.grey[600], fontSize: 13)),
+        ]),
+      ),
+    ]));
+    l.add(const SizedBox(height: 16));
+    l.add(_provincia());
+    l.add(const SizedBox(height: 16));
+
+    if (!esRegistro) {
+      l.add(_input(loginTelC, 'Teléfono +53...', Icons.phone, tipo: TextInputType.phone));
+      l.add(const SizedBox(height: 12));
+      l.add(_input(loginClaveC, 'Contraseña', Icons.lock, oculto: true));
+      l.add(const SizedBox(height: 22));
+      l.add(_boton('ENTRAR', entrar));
+      l.add(const SizedBox(height: 4));
+      l.add(_link('¿No tienes cuenta? Regístrate como conductor',
+          () => setState(() { esRegistro = true; enviado = false; }), negrita: true));
+    } else {
+      // ---- Foto de perfil ----
+      l.add(Center(
+          child: InkWell(
+              onTap: () async {
+                final p = await elegirImagen();
+                if (p != null) setState(() => reg.fotoPerfil = p);
+              },
+              child: Column(children: [
+                CircleAvatar(
+                    radius: 46,
+                    backgroundImage: reg.fotoPerfil != null ? FileImage(File(reg.fotoPerfil!)) : null,
+                    child: reg.fotoPerfil == null ? const Icon(Icons.person, size: 42, color: Colors.grey) : null),
+                const SizedBox(height: 4),
+                Text(reg.fotoPerfil == null ? 'Foto de perfil *' : 'Cambiar foto',
+                    style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+              ]))));
+      l.add(const SizedBox(height: 16));
+      l.add(_input(reg.nombre, 'Nombre completo *', Icons.person));
+      l.add(const SizedBox(height: 12));
+      l.add(_input(reg.tel, 'Teléfono +53 *', Icons.phone, tipo: TextInputType.phone));
+      l.add(const SizedBox(height: 12));
+      l.add(_input(reg.clave, 'Contraseña (mínimo 6) *', Icons.lock,
+          oculto: true, onChanged: (_) => setState(() {})));
+      l.add(const SizedBox(height: 12));
+      l.add(_input(reg.clave2, 'Confirmar contraseña *', Icons.lock_outline,
+          oculto: true, ojo: false, onChanged: (_) => setState(() {})));
+      if (reg.clave2.text.isNotEmpty && reg.clave.text != reg.clave2.text) {
+        l.add(const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Las contraseñas no coinciden', style: TextStyle(color: Colors.red, fontSize: 12.5))));
+      }
+      l.add(const SizedBox(height: 16));
+      // ---- Sección: Documentos ----
+      l.add(_seccion(
+        titulo: 'Documentos',
+        subtitulo: 'Licencia de conducción (frente y atrás)',
+        completo: reg.licFrente != null && reg.licAtras != null,
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => DocumentosChofer(reg: reg, onCambio: () => setState(() {})))),
+      ));
+      l.add(const SizedBox(height: 10));
+      // ---- Sección: Vehículo ----
+      l.add(_seccion(
+        titulo: 'Datos del vehículo',
+        subtitulo: 'Tipo, marca, modelo, color, matrícula y fotos',
+        completo: reg.categoria != null &&
+            reg.marca.text.trim().isNotEmpty &&
+            reg.modelo.text.trim().isNotEmpty &&
+            reg.chapa.text.trim().isNotEmpty &&
+            reg.fotoCarro != null &&
+            reg.fotoMatricula != null,
+        onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => VehiculoChofer(reg: reg, onCambio: () => setState(() {})))),
+      ));
+      l.add(const SizedBox(height: 18));
+      l.add(_boton('VERIFICAR CUENTA', verificarCuenta, icono: Icons.verified_user));
+      l.add(const SizedBox(height: 6));
+      l.add(const Text('Al verificar, te enviamos un código por SMS para confirmar tu teléfono.',
+          style: TextStyle(color: Colors.grey, fontSize: 12), textAlign: TextAlign.center));
+      l.add(const SizedBox(height: 4));
+      l.add(_link('¿Ya tienes cuenta? Entra',
+          () => setState(() { esRegistro = false; enviado = false; })));
+    }
+    return l;
+  }
+
+  // ---- Estilos reutilizables ----
+  Widget _input(TextEditingController c, String label, IconData icon,
+      {bool oculto = false, TextInputType? tipo, bool ojo = true, ValueChanged<String>? onChanged}) {
+    return TextField(
+      controller: c,
+      obscureText: oculto && !verClave,
+      keyboardType: tipo,
+      onChanged: onChanged,
+      style: const TextStyle(fontSize: 15),
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon, size: 20, color: CM.navy),
+        filled: true,
+        fillColor: const Color(0xFFF3F5F9),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+        focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: CM.navy, width: 1.6)),
+        suffixIcon: (oculto && ojo)
+            ? IconButton(
+                icon: Icon(verClave ? Icons.visibility_off : Icons.visibility, size: 20),
+                onPressed: () => setState(() => verClave = !verClave))
+            : null,
+      ),
+    );
+  }
+
+  Widget _boton(String txt, VoidCallback? fn, {IconData? icono}) => SizedBox(
+        width: double.infinity,
+        height: 54,
+        child: ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: CM.navy,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+            onPressed: (enviando || enviandoOtp) ? null : fn,
+            child: (enviando || enviandoOtp)
+                ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    if (icono != null) ...[Icon(icono, size: 20), const SizedBox(width: 8)],
+                    Text(txt, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, letterSpacing: .4)),
+                  ])),
+      );
+
+  Widget _provincia() => Container(
+        decoration: BoxDecoration(
+            color: Colors.white, borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE3E8F0))),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: Row(children: [
+          const Icon(Icons.location_on_outlined, size: 20, color: CM.navy),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<Provincia>(
+                value: ApiChofer.provincia,
+                isExpanded: true,
+                icon: const Icon(Icons.keyboard_arrow_down),
+                items: provincias.map((p) => DropdownMenuItem(value: p, child: Text(p.nombre))).toList(),
+                onChanged: (p) { if (p != null) ApiChofer.elegirProvincia(p).then((_) => setState(() {})); },
+              ),
+            ),
+          ),
+        ]),
+      );
+
+  Widget _link(String txt, VoidCallback fn, {bool negrita = false}) => TextButton(
+        onPressed: (enviando || enviandoOtp) ? null : fn,
+        child: Text(txt,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: CM.navy, fontSize: 13.5, fontWeight: negrita ? FontWeight.bold : FontWeight.w500)),
+      );
 
   Widget _seccion({required String titulo, required String subtitulo, required bool completo, required VoidCallback onTap}) {
     return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(14),
