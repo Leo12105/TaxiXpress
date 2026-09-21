@@ -93,6 +93,9 @@ for (const sql of [
   'ALTER TABLE drivers ADD COLUMN token_version INTEGER DEFAULT 0',
   'ALTER TABLE users ADD COLUMN clave_hash TEXT',
   'ALTER TABLE users ADD COLUMN clave_salt TEXT',
+  'ALTER TABLE users ADD COLUMN usuario TEXT',
+  'ALTER TABLE users ADD COLUMN activo INTEGER DEFAULT 1',
+  `CREATE TABLE IF NOT EXISTS mensajes(id INTEGER PRIMARY KEY AUTOINCREMENT, driverId TEXT, de TEXT, operadorId TEXT, operadorNombre TEXT, texto TEXT, leido INTEGER DEFAULT 0, creado INTEGER)`,
 ]) { try { db.exec(sql); } catch (_) {} }
 
 // Migración "Mi Garaje": cada chofer existente recibe su vehículo de inscripción
@@ -616,6 +619,68 @@ app.post('/drivers/login', limitar(10, 10 * 60 * 1000, (r) => normTel(r.body && 
     rechazado: !!d.rechazado,
     motivo: d.motivo || '',
   });
+});
+
+// ---- Operadores de soporte ----
+// Entrada de operador: usuario + contraseña.
+app.post('/operadores/login', limitar(10, 10 * 60 * 1000, (r) => String((r.body && r.body.usuario) || '').toLowerCase()), (req, res) => {
+  const usuario = String(req.body.usuario || '').trim().toLowerCase();
+  const clave = String(req.body.clave || '');
+  if (!usuario || !clave) return res.status(400).json({ error: 'faltan datos' });
+  const u = db.prepare("SELECT * FROM users WHERE rol='operador' AND lower(usuario)=?").get(usuario);
+  if (!u) return res.status(404).json({ error: 'operador no encontrado' });
+  if (u.activo === 0) return res.status(403).json({ error: 'Tu cuenta está desactivada. Avisa al administrador.' });
+  if (!u.clave_hash || !u.clave_salt) return res.status(401).json({ error: 'Tu cuenta no tiene contraseña. Avisa al administrador.' });
+  const h = crypto.scryptSync(clave, u.clave_salt, 32).toString('hex');
+  if (h !== u.clave_hash) return res.status(401).json({ error: 'contraseña incorrecta' });
+  res.json({ token: token(u.id, 'operador'), nombre: u.nombre || usuario, uid: u.id });
+});
+
+// ---- Soporte en línea (chat chofer <-> operadores) ----
+// El chofer ve y contesta su conversación.
+app.get('/soporte', auth, (req, res) => {
+  const ms = db.prepare('SELECT id,de,operadorNombre,texto,leido,creado FROM mensajes WHERE driverId=? ORDER BY id ASC').all(req.u.uid);
+  db.prepare("UPDATE mensajes SET leido=1 WHERE driverId=? AND de='operador'").run(req.u.uid);
+  res.json(ms);
+});
+app.post('/soporte', auth, (req, res) => {
+  const texto = String(req.body.texto || '').trim();
+  if (!texto) return res.status(400).json({ error: 'Escribe un mensaje' });
+  if (texto.length > 2000) return res.status(400).json({ error: 'El mensaje es muy largo' });
+  db.prepare('INSERT INTO mensajes(driverId,de,texto,leido,creado) VALUES(?,?,?,0,?)')
+    .run(req.u.uid, 'chofer', texto, Date.now());
+  res.json({ ok: true });
+});
+
+// El operador ve la bandeja de conversaciones y responde.
+app.get('/operadores/chats', auth, (req, res) => {
+  if (req.u.rol !== 'operador') return res.status(403).json({ error: 'no operador' });
+  const rows = db.prepare(`
+    SELECT m.driverId AS driverId, d.nombre AS nombre, d.telefono AS telefono,
+      (SELECT texto FROM mensajes WHERE driverId=m.driverId ORDER BY id DESC LIMIT 1) AS ultimo,
+      (SELECT creado FROM mensajes WHERE driverId=m.driverId ORDER BY id DESC LIMIT 1) AS fecha,
+      SUM(CASE WHEN m.de='chofer' AND m.leido=0 THEN 1 ELSE 0 END) AS no_leidos
+    FROM mensajes m LEFT JOIN drivers d ON d.id=m.driverId
+    GROUP BY m.driverId ORDER BY fecha DESC`).all();
+  res.json(rows);
+});
+app.get('/operadores/chats/:driverId', auth, (req, res) => {
+  if (req.u.rol !== 'operador') return res.status(403).json({ error: 'no operador' });
+  const id = req.params.driverId;
+  const ms = db.prepare('SELECT id,de,operadorNombre,texto,leido,creado FROM mensajes WHERE driverId=? ORDER BY id ASC').all(id);
+  db.prepare("UPDATE mensajes SET leido=1 WHERE driverId=? AND de='chofer'").run(id);
+  res.json(ms);
+});
+app.post('/operadores/chats/:driverId', auth, (req, res) => {
+  if (req.u.rol !== 'operador') return res.status(403).json({ error: 'no operador' });
+  const texto = String(req.body.texto || '').trim();
+  if (!texto) return res.status(400).json({ error: 'Escribe un mensaje' });
+  if (texto.length > 2000) return res.status(400).json({ error: 'El mensaje es muy largo' });
+  const o = db.prepare('SELECT nombre FROM users WHERE id=?').get(req.u.uid);
+  const nombre = (o && o.nombre) || 'Operador';
+  db.prepare('INSERT INTO mensajes(driverId,de,operadorId,operadorNombre,texto,leido,creado) VALUES(?,?,?,?,?,0,?)')
+    .run(req.params.driverId, 'operador', req.u.uid, nombre, texto, Date.now());
+  res.json({ ok: true });
 });
 
 // Estado del chofer (pendiente / aprobado / rechazado). La app lo consulta
@@ -1163,6 +1228,48 @@ app.post('/admin/tarifas', (req, res) => {
     db.prepare('INSERT INTO config(clave,valor) VALUES(?,?) ON CONFLICT(clave) DO UPDATE SET valor=excluded.valor')
       .run('tarifas_tipos', JSON.stringify(limpio));
   }
+  res.json({ ok: true });
+});
+
+// ---- Admin: operadores de soporte ----
+app.get('/admin/operadores', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const ops = db.prepare("SELECT id,nombre,usuario,activo,creado FROM users WHERE rol='operador' ORDER BY creado DESC").all();
+  res.json(ops);
+});
+app.post('/admin/operadores', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const nombre = String(req.body.nombre || '').trim();
+  const usuario = String(req.body.usuario || '').trim().toLowerCase();
+  const clave = String(req.body.clave || '');
+  if (!nombre || !usuario) return res.status(400).json({ error: 'Faltan el nombre o el usuario' });
+  if (clave.length < 6) return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres' });
+  const existe = db.prepare("SELECT id FROM users WHERE rol='operador' AND lower(usuario)=?").get(usuario);
+  if (existe) return res.status(409).json({ error: 'Ese usuario ya existe' });
+  const id = 'op_' + crypto.randomBytes(6).toString('hex');
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(clave, salt, 32).toString('hex');
+  db.prepare("INSERT INTO users(id,nombre,usuario,rol,clave_hash,clave_salt,activo,creado) VALUES(?,?,?,'operador',?,?,1,?)")
+    .run(id, nombre, usuario, hash, salt, Date.now());
+  res.json({ ok: true, id });
+});
+app.post('/admin/operadores/estado', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  db.prepare("UPDATE users SET activo=? WHERE id=? AND rol='operador'").run(req.body.activo ? 1 : 0, req.body.id);
+  res.json({ ok: true });
+});
+app.post('/admin/operadores/clave', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  const clave = String(req.body.clave || '');
+  if (clave.length < 6) return res.status(400).json({ error: 'La contraseña debe tener al menos 6 caracteres' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(clave, salt, 32).toString('hex');
+  db.prepare("UPDATE users SET clave_hash=?, clave_salt=? WHERE id=? AND rol='operador'").run(hash, salt, req.body.id);
+  res.json({ ok: true });
+});
+app.post('/admin/operadores/eliminar', (req, res) => {
+  if (!esAdmin(req, res)) return;
+  db.prepare("DELETE FROM users WHERE id=? AND rol='operador'").run(req.body.id);
   res.json({ ok: true });
 });
 

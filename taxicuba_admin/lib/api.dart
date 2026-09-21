@@ -176,4 +176,36 @@ class ApiAdmin {
     if (r.statusCode != 200) throw 'sin version';
     return Map<String, dynamic>.from(json.decode(r.body));
   }
+
+  // ---- Operadores de soporte ----
+  static Future<List<Map<String, dynamic>>> operadores() async {
+    final r = await http.get(Uri.parse('$base/admin/operadores'), headers: headers())
+        .timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw 'No autorizado';
+    return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  static Future<void> crearOperador(
+      {required String nombre, required String usuario, required String clave}) async {
+    final r = await http.post(Uri.parse('$base/admin/operadores'),
+        headers: headers(),
+        body: json.encode({'nombre': nombre, 'usuario': usuario, 'clave': clave}));
+    if (r.statusCode != 200) throw (json.decode(r.body)['error'] ?? 'no se pudo crear');
+  }
+
+  static Future<void> estadoOperador(String id, bool activo) async {
+    await http.post(Uri.parse('$base/admin/operadores/estado'),
+        headers: headers(), body: json.encode({'id': id, 'activo': activo}));
+  }
+
+  static Future<void> claveOperador(String id, String clave) async {
+    final r = await http.post(Uri.parse('$base/admin/operadores/clave'),
+        headers: headers(), body: json.encode({'id': id, 'clave': clave}));
+    if (r.statusCode != 200) throw (json.decode(r.body)['error'] ?? 'no se pudo cambiar');
+  }
+
+  static Future<void> eliminarOperador(String id) async {
+    await http.post(Uri.parse('$base/admin/operadores/eliminar'),
+        headers: headers(), body: json.encode({'id': id}));
+  }
 }

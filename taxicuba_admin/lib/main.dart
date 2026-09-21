@@ -219,7 +219,7 @@ class _PanelAdminState extends State<PanelAdmin> {
       ),
       body: IndexedStack(
         index: tab,
-        children: const [TabChoferes(), TabVehiculos(), TabTarifas(), TabViajes(), TabComisiones()],
+        children: const [TabChoferes(), TabVehiculos(), TabTarifas(), TabViajes(), TabComisiones(), TabOperadores()],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
@@ -231,6 +231,7 @@ class _PanelAdminState extends State<PanelAdmin> {
           const NavigationDestination(icon: Icon(Icons.price_change_outlined), selectedIcon: Icon(Icons.price_change), label: 'Tarifas'),
           const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Viajes'),
           _dest(Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Comisiones', pendRecargas),
+          const NavigationDestination(icon: Icon(Icons.support_agent), label: 'Operadores'),
         ],
       ),
     );
@@ -1052,5 +1053,175 @@ class _TabComisionesState extends State<TabComisiones> {
         const SizedBox(height: 20),
       ]),
     );
+  }
+}
+
+// ---------------- OPERADORES DE SOPORTE ----------------
+class TabOperadores extends StatefulWidget {
+  const TabOperadores({super.key});
+  @override
+  State<TabOperadores> createState() => _TabOperadoresState();
+}
+
+class _TabOperadoresState extends State<TabOperadores> {
+  List<Map<String, dynamic>> ops = [];
+  bool cargando = true;
+  String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+  }
+
+  Future<void> _cargar() async {
+    if (mounted) setState(() { cargando = true; error = null; });
+    try {
+      final r = await ApiAdmin.operadores();
+      if (mounted) setState(() { ops = r; cargando = false; });
+    } catch (e) {
+      if (mounted) setState(() { error = '$e'; cargando = false; });
+    }
+  }
+
+  Future<void> _crear() async {
+    final nombre = TextEditingController();
+    final usuario = TextEditingController();
+    final clave = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Nuevo operador'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: nombre, decoration: const InputDecoration(labelText: 'Nombre (el que verá el chofer)')),
+            TextField(controller: usuario, decoration: const InputDecoration(labelText: 'Usuario (para entrar)')),
+            TextField(controller: clave, obscureText: true, decoration: const InputDecoration(labelText: 'Contraseña (mínimo 6)')),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: navy, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(context, true), child: const Text('Crear')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ApiAdmin.crearOperador(
+          nombre: nombre.text.trim(), usuario: usuario.text.trim(), clave: clave.text);
+      await _cargar();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Operador creado')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<void> _cambiarClave(Map<String, dynamic> o) async {
+    final clave = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Cambiar contraseña de ${o['nombre']}'),
+        content: TextField(controller: clave, obscureText: true, decoration: const InputDecoration(labelText: 'Nueva contraseña (mínimo 6)')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: navy, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(context, true), child: const Text('Guardar')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ApiAdmin.claveOperador(o['id'].toString(), clave.text);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Contraseña cambiada')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<void> _eliminar(Map<String, dynamic> o) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Eliminar operador'),
+        content: Text('¿Eliminar a ${o['nombre']}?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+          ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(context, true), child: const Text('Eliminar')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ApiAdmin.eliminarOperador(o['id'].toString());
+      await _cargar();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (cargando) return const Center(child: CircularProgressIndicator());
+    if (error != null) return Center(child: Text('Error: $error'));
+    return Stack(children: [
+      RefreshIndicator(
+        onRefresh: _cargar,
+        child: ListView(children: [
+          if (ops.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('No hay operadores. Crea el primero con el botón de abajo.',
+                  textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
+            ),
+          for (final o in ops)
+            Card(
+              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: navy,
+                  child: Text(
+                    (o['nombre'] ?? '?').toString().substring(0, 1).toUpperCase(),
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
+                title: Text('${o['nombre']}'),
+                subtitle: Text('Usuario: ${o['usuario']} · ${(o['activo'] ?? 1) == 1 ? "Activo" : "Desactivado"}'),
+                trailing: PopupMenuButton<String>(
+                  onSelected: (v) {
+                    if (v == 'clave') _cambiarClave(o);
+                    if (v == 'eliminar') _eliminar(o);
+                    if (v == 'estado') {
+                      ApiAdmin.estadoOperador(o['id'].toString(), (o['activo'] ?? 1) != 1).then((_) => _cargar());
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(value: 'estado', child: Text((o['activo'] ?? 1) == 1 ? 'Desactivar' : 'Activar')),
+                    const PopupMenuItem(value: 'clave', child: Text('Cambiar contraseña')),
+                    const PopupMenuItem(value: 'eliminar', child: Text('Eliminar')),
+                  ],
+                ),
+              ),
+            ),
+          const SizedBox(height: 90),
+        ]),
+      ),
+      Positioned(
+        right: 16,
+        bottom: 16,
+        child: FloatingActionButton.extended(
+          backgroundColor: navy,
+          foregroundColor: Colors.white,
+          onPressed: _crear,
+          icon: const Icon(Icons.person_add),
+          label: const Text('Nuevo operador'),
+        ),
+      ),
+    ]);
   }
 }

@@ -331,4 +331,17 @@ class ApiChofer {
           body: json.encode({'lat': lat, 'lng': lng, if (heading != null) 'heading': heading}));
     } catch (_) {}
   }
+
+  // ---- Soporte en línea (chat con operadores) ----
+  static Future<List<Map<String, dynamic>>> soporte() async {
+    final r = await http.get(Uri.parse('$base/soporte'), headers: headers());
+    if (r.statusCode != 200) throw 'sin soporte';
+    return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  static Future<void> enviarSoporte(String texto) async {
+    final r = await http.post(Uri.parse('$base/soporte'),
+        headers: headers(), body: json.encode({'texto': texto}));
+    if (r.statusCode != 200) throw (json.decode(r.body)['error'] ?? 'no se pudo enviar');
+  }
 }

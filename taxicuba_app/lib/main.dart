@@ -1823,6 +1823,11 @@ class _PerfilClienteState extends State<PerfilCliente> {
                     child: const Text('GUARDAR'))),
                 const SizedBox(height: 6),
                 TextButton.icon(
+                  onPressed: () => Sistema.abrirUrl(
+                      'https://wa.me/529616712359?text=${Uri.encodeComponent('Hola, necesito ayuda con TaxiXpress')}'),
+                  icon: const Icon(Icons.support_agent, color: Color(0xFF25D366)),
+                  label: const Text('Soporte por WhatsApp', style: TextStyle(color: Color(0xFF25D366)))),
+                TextButton.icon(
                   onPressed: () => Sistema.abrirUrl('https://taxixpress.solution-webs.com/privacidad.html'),
                   icon: const Icon(Icons.privacy_tip_outlined, color: CM.navy),
                   label: const Text('Política de privacidad', style: TextStyle(color: CM.navy))),

@@ -1879,6 +1879,11 @@ class _PerfilChoferState extends State<PerfilChofer> {
               ),
               const SizedBox(height: 6),
               SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: CM.navy,
+                    side: const BorderSide(color: CM.navy), padding: const EdgeInsets.all(12)),
+                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChatSoporte())),
+                icon: const Icon(Icons.support_agent), label: const Text('Soporte en línea'))),
+              SizedBox(width: double.infinity, child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF25D366),
                     side: const BorderSide(color: Color(0xFF25D366)), padding: const EdgeInsets.all(12)),
                 onPressed: () async {
@@ -2347,6 +2352,138 @@ class _AgregarVehiculoState extends State<AgregarVehiculo> {
         const Text('El administrador revisará tu vehículo antes de que puedas usarlo.',
             style: TextStyle(color: Colors.black54, fontSize: 12)),
       ])),
+    );
+  }
+}
+
+// ---- Soporte en línea: chat del chofer con los operadores ----
+class ChatSoporte extends StatefulWidget {
+  const ChatSoporte({super.key});
+  @override
+  State<ChatSoporte> createState() => _ChatSoporteState();
+}
+
+class _ChatSoporteState extends State<ChatSoporte> {
+  List<Map<String, dynamic>> ms = [];
+  final msgC = TextEditingController();
+  final scroll = ScrollController();
+  Timer? _timer;
+  bool cargando = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) => _cargar());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    msgC.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _cargar() async {
+    try {
+      final r = await ApiChofer.soporte();
+      if (!mounted) return;
+      setState(() { ms = r; cargando = false; });
+      _abajo();
+    } catch (_) {
+      if (mounted) setState(() => cargando = false);
+    }
+  }
+
+  void _abajo() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (scroll.hasClients) scroll.jumpTo(scroll.position.maxScrollExtent);
+    });
+  }
+
+  Future<void> _enviar() async {
+    final t = msgC.text.trim();
+    if (t.isEmpty) return;
+    msgC.clear();
+    setState(() => ms.add({'id': -1, 'de': 'chofer', 'texto': t}));
+    _abajo();
+    try {
+      await ApiChofer.enviarSoporte(t);
+      await _cargar();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Widget _burbuja(Map<String, dynamic> m) {
+    final mio = m['de'] == 'chofer';
+    return Align(
+      alignment: mio ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.76),
+        decoration: BoxDecoration(
+          color: mio ? const Color(0xFFFFF3C4) : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.black12),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (!mio && m['operadorNombre'] != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text(m['operadorNombre'].toString(),
+                  style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy, fontSize: 12.5)),
+            ),
+          Text(m['texto'].toString(), style: const TextStyle(fontSize: 15)),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF3F5F9),
+      appBar: AppBar(
+          title: const Text('Soporte en línea'),
+          backgroundColor: CM.navy,
+          foregroundColor: Colors.white),
+      body: Column(children: [
+        Expanded(
+          child: cargando
+              ? const Center(child: CircularProgressIndicator())
+              : (ms.isEmpty
+                  ? const Center(
+                      child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text('Escribe tu mensaje y un operador te responderá lo antes posible.',
+                          textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
+                    ))
+                  : ListView.builder(
+                      controller: scroll,
+                      itemCount: ms.length,
+                      itemBuilder: (_, i) => _burbuja(ms[i]))),
+        ),
+        SafeArea(
+          child: Container(
+            padding: const EdgeInsets.all(8),
+            color: Colors.white,
+            child: Row(children: [
+              Expanded(
+                child: TextField(
+                    controller: msgC,
+                    decoration: const InputDecoration(
+                        hintText: 'Escribe un mensaje...', border: OutlineInputBorder()),
+                    onSubmitted: (_) => _enviar()),
+              ),
+              const SizedBox(width: 8),
+              IconButton(onPressed: _enviar, icon: const Icon(Icons.send, color: CM.navy)),
+            ]),
+          ),
+        ),
+      ]),
     );
   }
 }
