@@ -146,6 +146,7 @@
       <div class="sp"></div>
       <button class="btn btn-ghost" onclick="cargar()">↻ Actualizar</button>
       <button class="btn btn-ghost" onclick="descargarAdmin()">📱 App admin</button>
+      <button class="btn btn-ghost" onclick="descargarOperadores()">📱 App operadores</button>
       <button class="btn btn-ghost" onclick="salir()">Salir</button>
     </div>
   </div>
@@ -528,6 +529,9 @@
   function descargarAdmin(){
     const k = KEY || sessionStorage.getItem('cm_admin') || '';
     window.open('admin/apk?clave=' + encodeURIComponent(k), '_blank');
+  }
+  function descargarOperadores(){
+    window.open('operadores/apk', '_blank');
   }
 
   async function aprobar(id){    await fetch('admin/aprobar',{method:'POST',headers:headers(),body:JSON.stringify({driverId:id})});
