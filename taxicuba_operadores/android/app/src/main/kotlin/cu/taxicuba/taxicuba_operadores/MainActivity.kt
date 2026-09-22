@@ -40,14 +40,14 @@ class MainActivity : FlutterActivity() {
                 when (llamada.method) {
                     "iniciar" -> {
                         pedirNotificaciones()
-                        val i = Intent(this, ServicioAdmin::class.java)
-                        i.putExtra("clave", llamada.argument<String>("clave"))
+                        val i = Intent(this, ServicioOperador::class.java)
+                        i.putExtra("token", llamada.argument<String>("token"))
                         i.putExtra("base", llamada.argument<String>("base"))
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
                         res.success(true)
                     }
                     "detener" -> {
-                        stopService(Intent(this, ServicioAdmin::class.java))
+                        stopService(Intent(this, ServicioOperador::class.java))
                         res.success(true)
                     }
                     else -> res.notImplemented()

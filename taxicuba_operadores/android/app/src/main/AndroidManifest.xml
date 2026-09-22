@@ -47,12 +47,12 @@
                 android:resource="@xml/file_paths" />
         </provider>
         <service
-            android:name=".ServicioAdmin"
+            android:name=".ServicioOperador"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Avisar al administrador de recargas de saldo pendientes" />
+                android:value="Avisar a los operadores de mensajes de soporte nuevos" />
         </service>
     </application>
     <!-- Required to query activities that can process text, see:

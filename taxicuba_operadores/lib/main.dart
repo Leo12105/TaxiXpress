@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'api.dart';
+import 'servicio.dart';
 import 'splash.dart';
 
 const navy = Color(0xFF0A1E3C);
@@ -38,7 +39,12 @@ class _PuertaOpState extends State<PuertaOp> {
   void initState() {
     super.initState();
     ApiOp.cargar().then((_) {
-      if (mounted) setState(() => cargando = false);
+      if (!mounted) return;
+      if (ApiOp.token != null) {
+        Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const PanelOp()));
+        return;
+      }
+      setState(() => cargando = false);
     });
   }
 
@@ -176,6 +182,7 @@ class _PanelOpState extends State<PanelOp> {
   @override
   void initState() {
     super.initState();
+    if (ApiOp.token != null) ServicioOperador.iniciar(ApiOp.token!, ApiOp.base);
     _cargar();
     _t = Timer.periodic(const Duration(seconds: 4), (_) => _cargar());
   }
@@ -193,6 +200,7 @@ class _PanelOpState extends State<PanelOp> {
   }
 
   Future<void> _salir() async {
+    await ServicioOperador.detener();
     await ApiOp.salir();
     if (mounted) Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const PuertaOp()));
   }
