@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'actualizacion.dart';
 import 'api.dart';
 import 'servicio.dart';
 import 'splash.dart';
@@ -18,8 +19,47 @@ class OperadoresApp extends StatelessWidget {
       title: 'TaxiXpress Operadores',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(useMaterial3: true, colorSchemeSeed: navy),
-      home: const PantallaCarga(child: PuertaOp()),
+      home: const PantallaCarga(child: RaizOp()),
     );
+  }
+}
+
+// Comprueba actualizacion al abrir y luego muestra el login/panel.
+class RaizOp extends StatefulWidget {
+  const RaizOp({super.key});
+  @override
+  State<RaizOp> createState() => _RaizOpState();
+}
+
+class _RaizOpState extends State<RaizOp> {
+  Map<String, dynamic>? _act;
+  bool _listo = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _revisar();
+  }
+
+  Future<void> _revisar() async {
+    final v = await revisarVersionOperador();
+    if (!mounted) return;
+    setState(() { _act = v; _listo = true; });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_listo) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_act != null) {
+      return PantallaActualizarOperador(
+        info: _act!,
+        onRetry: () async {
+          final v = await revisarVersionOperador();
+          if (mounted && v == null) setState(() => _act = null);
+        },
+      );
+    }
+    return const PuertaOp();
   }
 }
 

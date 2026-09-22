@@ -92,4 +92,15 @@ class ApiOp {
         headers: headers(), body: json.encode({'texto': texto}));
     if (r.statusCode != 200) throw (json.decode(r.body)['error'] ?? 'no se pudo enviar');
   }
+
+  // Version publicada de la app (para auto-actualizacion).
+  static Future<Map<String, dynamic>> versionOperador() async {
+    final r = await http
+        .get(Uri.parse('$base/operadores/version'))
+        .timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw 'sin version';
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
+  static String get urlApk => '$base/operadores/apk';
 }

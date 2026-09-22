@@ -640,6 +640,17 @@ app.post('/operadores/login', limitar(10, 10 * 60 * 1000, (r) => String((r.body 
   res.json({ token: token(u.id, 'operador'), nombre: u.nombre || usuario, uid: u.id });
 });
 
+// Version publicada de la app de operadores (la app la consulta al abrir).
+app.get('/operadores/version', (req, res) => {
+  let nov = [];
+  try { nov = JSON.parse(cfg('novedades_operadores', '[]')); } catch (_) {}
+  res.json({
+    version: cfg('version_operadores', '1.0.0'),
+    obligatoria: cfg('obligatoria_operadores', '1') === '1',
+    novedades: Array.isArray(nov) ? nov : [],
+  });
+});
+
 // ---- Soporte en línea (chat chofer <-> operadores) ----
 // El chofer ve y contesta su conversación.
 app.get('/soporte', auth, (req, res) => {
