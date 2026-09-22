@@ -16,4 +16,9 @@ class Sistema {
   static Future<String> versionApp() async {
     try { return await _canal.invokeMethod<String>('versionApp') ?? ''; } catch (_) { return ''; }
   }
+
+  /// Abre los ajustes para excluir la app de la optimización de batería.
+  static Future<void> ignorarBateria() async {
+    try { await _canal.invokeMethod('ignorarBateria'); } catch (_) {}
+  }
 }

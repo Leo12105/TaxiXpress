@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'actualizacion.dart';
 import 'api.dart';
 import 'servicio.dart';
+import 'sistema.dart';
 import 'splash.dart';
 
 const navy = Color(0xFF0A1E3C);
@@ -263,7 +264,13 @@ class _PanelOpState extends State<PanelOp> {
         ]),
         backgroundColor: navy,
         foregroundColor: Colors.white,
-        actions: [IconButton(onPressed: _salir, icon: const Icon(Icons.logout), tooltip: 'Cerrar sesión')],
+        actions: [
+          IconButton(
+              onPressed: () => Sistema.ignorarBateria(),
+              icon: const Icon(Icons.battery_alert),
+              tooltip: 'Permitir avisos en segundo plano'),
+          IconButton(onPressed: _salir, icon: const Icon(Icons.logout), tooltip: 'Cerrar sesión'),
+        ],
       ),
       body: cargando
           ? const Center(child: CircularProgressIndicator())

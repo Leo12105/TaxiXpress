@@ -25,6 +25,14 @@ class MainActivity : FlutterActivity() {
                         val v = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (_: Exception) { "" }
                         res.success(v)
                     }
+                    "ignorarBateria" -> {
+                        try {
+                            val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                android.net.Uri.parse("package:$packageName"))
+                            startActivity(i)
+                            res.success(true)
+                        } catch (e: Exception) { res.error("bateria", e.message, null) }
+                    }
                     else -> res.notImplemented()
                 }
             }

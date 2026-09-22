@@ -22,7 +22,8 @@ import java.util.concurrent.Executors
 /**
  * Servicio en primer plano: cada 10 seg revisa si hay mensajes de soporte
  * nuevos (choferes) y avisa con una notificacion + pitido aunque la app
- * este cerrada o minimizada.
+ * este cerrada o minimizada. La sesion (token/base) se guarda para poder
+ * reiniciar el servicio sola (START_STICKY / reinicio del telefono).
  */
 class ServicioOperador : Service() {
 
@@ -30,6 +31,7 @@ class ServicioOperador : Service() {
         const val CANAL_NUEVAS = "txx_op_nuevas"
         const val CANAL_ACTIVO = "txx_op_activo"
         const val ID_ACTIVO = 2010
+        const val PREFS = "txx_op_prefs"
         var activo = false
     }
 
@@ -42,14 +44,23 @@ class ServicioOperador : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        val sp = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        token = sp.getString("token", null)
+        base = sp.getString("base", null)
         crearCanales()
         startForeground(ID_ACTIVO, notifActivo())
         activo = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        intent?.getStringExtra("token")?.let { token = it }
-        intent?.getStringExtra("base")?.let { base = it }
+        intent?.getStringExtra("token")?.let {
+            token = it
+            getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("token", it).apply()
+        }
+        intent?.getStringExtra("base")?.let {
+            base = it
+            getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("base", it).apply()
+        }
         handler.removeCallbacksAndMessages(null)
         handler.postDelayed(poll, 5000)
         return START_STICKY
@@ -132,8 +143,10 @@ class ServicioOperador : Service() {
                 .build()
             nuevas.setSound(sonido, attrs)
             nm.createNotificationChannel(nuevas)
-            val activo = NotificationChannel(CANAL_ACTIVO, "Servicio activo",
-                NotificationManager.IMPORTANCE_LOW)
+            // Canal del servicio: minimo (sin sonido, sin icono en la barra).
+            val activo = NotificationChannel(CANAL_ACTIVO, "Servicio en linea",
+                NotificationManager.IMPORTANCE_MIN)
+            activo.setShowBadge(false)
             nm.createNotificationChannel(activo)
         }
     }
@@ -144,10 +157,11 @@ class ServicioOperador : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CANAL_ACTIVO)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("TaxiXpress Operadores activo")
-            .setContentText("Vigilando mensajes de soporte")
+            .setContentTitle("TaxiXpress Operadores")
+            .setContentText("En linea")
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .setContentIntent(pi)
             .build()
     }
