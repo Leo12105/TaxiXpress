@@ -886,6 +886,30 @@ class _PantallaChoferState extends State<PantallaChofer> {
       ApiChofer.setOnline(v);
       if (v) _cargar();
     });
+    // Si el chofer cerró la app con un viaje en marcha, lo retoma.
+    _recuperarViajeActivo();
+  }
+
+  Future<void> _recuperarViajeActivo() async {
+    try {
+      final m = await ApiChofer.viajeActivo();
+      if (m == null || !mounted) return;
+      final v = _parse(m);
+      final est = (m['status'] ?? '').toString();
+      final fase = est == 'encurso' ? 'encurso' : (est == 'llegado' ? 'llegado' : 'aceptado');
+      setState(() { viajeActivo = v; faseViaje = fase; });
+      try { miPos = await Gps.posicion(); } catch (_) {}
+      final objetivo = (fase == 'encurso') ? v.destino : v.origen;
+      await trazar(miPos, objetivo, encuadrar: true,
+          via: fase == 'encurso' ? v.paradasPos : const []);
+      iniciarEnvio(v);
+      timerChequeo?.cancel();
+      timerChequeo = Timer.periodic(const Duration(seconds: 8), (_) async {
+        if (viajeActivo == null) { timerChequeo?.cancel(); return; }
+        try { aplicarEstadoViaje(await ApiChofer.estadoViaje(viajeActivo!.id)); } catch (_) {}
+      });
+      snack('Retomaste tu viaje #${v.id}');
+    } catch (_) {}
   }
 
   Future<void> _reportarPos() async {
@@ -1214,11 +1238,12 @@ class _PantallaChoferState extends State<PantallaChofer> {
 
   void aplicarEstadoViaje(Map m) {
     final est = (m['status'] ?? '').toString();
-    if (est == 'confirmado') {
-      // Solo avanza a "aceptado" la primera vez; no reinicia si ya avanzó
-      // (llegado / en curso), que es lo que hacía volver el botón atrás.
-      if (faseViaje == '' || faseViaje == 'esperando') {
-        setState(() => faseViaje = 'aceptado');
+    if (est == 'confirmado' || est == 'llegado' || est == 'encurso') {
+      // Sigue el avance real del viaje en el servidor (no vuelve atrás).
+      final f = est == 'encurso' ? 'encurso' : (est == 'llegado' ? 'llegado' : 'aceptado');
+      const orden = {'': 0, 'esperando': 0, 'aceptado': 1, 'llegado': 2, 'encurso': 3};
+      if ((orden[f] ?? 0) > (orden[faseViaje] ?? 0)) {
+        setState(() => faseViaje = f);
       }
     } else if (est == 'buscando') {
       if (viajeActivo == null) return;
@@ -1231,7 +1256,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
       detenerEnvio();
       timerChequeo?.cancel();
       setState(() { viajeActivo = null; faseViaje = ''; ruta = []; });
-      snack('El cliente canceló el viaje');
+      snack('El viaje fue cancelado');
       _cargar();
     } else if (est == 'terminado') {
       if (viajeActivo == null) return;
@@ -1356,7 +1381,11 @@ class _PantallaChoferState extends State<PantallaChofer> {
             if (faseViaje == 'aceptado')
               SizedBox(width: double.infinity, child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white, padding: const EdgeInsets.all(14)),
-                  onPressed: () => setState(() => faseViaje = 'llegado'),
+                  onPressed: () {
+                    setState(() => faseViaje = 'llegado');
+                    ApiChofer.estado(v.id, 'llegado');
+                    trazar(miPos, v.origen, encuadrar: true, via: v.paradasPos);
+                  },
                   icon: const Icon(Icons.navigation),
                   label: const Text('LLEGAR AL PASAJERO',
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)))),
@@ -1364,6 +1393,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
               SizedBox(width: double.infinity, child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white, padding: const EdgeInsets.all(14)),
                   onPressed: () { setState(() => faseViaje = 'encurso');
+                    ApiChofer.estado(v.id, 'encurso');
                     trazar(miPos, v.destino, encuadrar: true, via: v.paradasPos); },
                   icon: const Icon(Icons.play_arrow),
                   label: const Text('INICIAR VIAJE',

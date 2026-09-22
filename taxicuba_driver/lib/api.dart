@@ -316,6 +316,15 @@ class ApiChofer {
     return Map<String, dynamic>.from(json.decode(r.body));
   }
 
+  // Viaje activo del chofer (para retomarlo si cerró la app).
+  static Future<Map<String, dynamic>?> viajeActivo() async {
+    final r = await http.get(Uri.parse('$base/driver/viaje-activo'), headers: headers());
+    if (r.statusCode != 200) return null;
+    final d = json.decode(r.body);
+    if (d == null) return null;
+    return Map<String, dynamic>.from(d as Map);
+  }
+
   static void verViaje(int id, Function(Map) onUpdate) {
     if (!usarSocket) return;
     socket?.emit('ver_viaje', id);

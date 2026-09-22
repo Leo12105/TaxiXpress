@@ -95,6 +95,10 @@ for (const sql of [
   'ALTER TABLE users ADD COLUMN clave_salt TEXT',
   'ALTER TABLE users ADD COLUMN usuario TEXT',
   'ALTER TABLE users ADD COLUMN activo INTEGER DEFAULT 1',
+  'ALTER TABLE trips ADD COLUMN llegado INTEGER',
+  'ALTER TABLE trips ADD COLUMN encurso INTEGER',
+  'ALTER TABLE trips ADD COLUMN terminado INTEGER',
+  'ALTER TABLE trips ADD COLUMN ofrecido_en INTEGER',
   `CREATE TABLE IF NOT EXISTS mensajes(id INTEGER PRIMARY KEY AUTOINCREMENT, driverId TEXT, de TEXT, operadorId TEXT, operadorNombre TEXT, texto TEXT, leido INTEGER DEFAULT 0, creado INTEGER)`,
 ]) { try { db.exec(sql); } catch (_) {} }
 
@@ -785,6 +789,12 @@ app.post('/driver/pos', auth, (req, res) => {
 app.post('/driver/online', auth, (req, res) => {
   const on = (req.body && (req.body.online === true || req.body.online === 1)) ? 1 : 0;
   db.prepare('UPDATE drivers SET online=?, actualizado=? WHERE id=?').run(on, Date.now(), req.u.uid);
+  // Si se desconecta, libera los viajes que solo estaban "ofrecido" (aún no
+  // confirmados) para que otro chofer los pueda tomar.
+  if (!on) {
+    db.prepare(`UPDATE trips SET status='buscando',driverId=NULL,driverNombre=NULL,carro=NULL,chapa=NULL,driverTelefono=NULL
+      WHERE driverId=? AND status='ofrecido'`).run(req.u.uid);
+  }
   res.json({ ok: true, online: on });
 });
 
@@ -954,6 +964,13 @@ app.get('/trips/buscando', auth, (req, res) => {
   // sin cancelar). Así no siguen avisando a los choferes como falsas alertas.
   db.prepare("UPDATE trips SET status='cancelado' WHERE status='buscando' AND creado < ?")
     .run(Date.now() - 30 * 60 * 1000);
+  // Libera viajes pegados: un chofer que se ofreció y el cliente nunca confirmó
+  // (más de 3 min) o que aceptó pero lleva demasiado sin avanzar (más de 40 min).
+  db.prepare(`UPDATE trips SET status='buscando',driverId=NULL,driverNombre=NULL,carro=NULL,chapa=NULL,driverTelefono=NULL
+    WHERE status='ofrecido' AND COALESCE(ofrecido_en,creado) < ?`).run(Date.now() - 3 * 60 * 1000);
+  db.prepare(`UPDATE trips SET status='cancelado'
+    WHERE status IN ('confirmado','llegado','encurso') AND COALESCE(encurso,creado) < ?`)
+    .run(Date.now() - 40 * 60 * 1000);
   const d = db.prepare('SELECT categoria, aprobado, COALESCE(rechazado,0) as rechazado, COALESCE(saldo,0) as saldo, COALESCE(online,0) as online FROM drivers WHERE id=?').get(req.u.uid);
   const porc = Number(cfg('comision_porc', '15')) || 15;
   const saldoMin = Number(cfg('saldo_minimo', '500')) || 500;
@@ -993,12 +1010,26 @@ app.post('/trips/:id/aceptar', auth, (req, res) => {
   const categoria = (vAct && vAct.categoria) || d.categoria;
   if (categoria && t.vehiculo && categoria !== t.vehiculo)
     return res.status(409).json({ error: 'el cliente pidió ' + t.vehiculo + ', tú eres ' + categoria });
-  db.prepare(`UPDATE trips SET status='ofrecido',driverId=?,driverNombre=?,carro=?,chapa=?,driverTelefono=? WHERE id=?`)
-    .run(d.id, d.nombre, d.carro, d.chapa, d.telefono, t.id);
+  db.prepare(`UPDATE trips SET status='ofrecido',driverId=?,driverNombre=?,carro=?,chapa=?,driverTelefono=?,ofrecido_en=? WHERE id=?`)
+    .run(d.id, d.nombre, d.carro, d.chapa, d.telefono, Date.now(), t.id);
   const up = db.prepare('SELECT * FROM trips WHERE id=?').get(t.id);
   io.to('trip_' + t.id).emit('viaje_actualizado', up);
   io.to('choferes').emit('viaje_tomado', { id: t.id });
   res.json(up);
+});
+
+// Viaje activo del chofer (confirmado/llegado/en curso). Le permite retomar
+// el viaje si cerró la app, y libera viajes pegados viejos.
+app.get('/driver/viaje-activo', auth, (req, res) => {
+  db.prepare(`UPDATE trips SET status='cancelado'
+    WHERE driverId=? AND status IN ('confirmado','llegado','encurso') AND COALESCE(encurso,creado) < ?`)
+    .run(req.u.uid, Date.now() - 40 * 60 * 1000);
+  const t = db.prepare("SELECT * FROM trips WHERE driverId=? AND status IN ('confirmado','llegado','encurso') ORDER BY id DESC LIMIT 1").get(req.u.uid);
+  if (!t) return res.json(null);
+  const resp = { ...t };
+  const uc = db.prepare('SELECT telefono FROM users WHERE id=?').get(t.clientId);
+  resp.clienteTelefono = uc ? uc.telefono : '';
+  res.json(resp);
 });
 
 // Chofer actualiza su posición por HTTP (para el proxy PHP sin WebSockets)
@@ -1057,20 +1088,49 @@ app.post('/trips/:id/rechazar-oferta', auth, (req, res) => {
   res.json(up);
 });
 
-// Cambiar estado (chofer o cliente)
+// Cambiar estado del viaje. Estados validos y quien puede hacerlo:
+//   llegado  -> solo el chofer asignado (va a buscar al cliente)
+//   encurso  -> solo el chofer asignado (inicio el viaje)
+//   terminado-> solo el chofer asignado -> aplica la comision del 15%
+//   cancelado-> el cliente o el chofer del viaje
 app.post('/trips/:id/estado', auth, (req, res) => {
-  const { estado } = req.body; // aceptado, encurso, terminado, cancelado
-  db.prepare('UPDATE trips SET status=? WHERE id=?').run(estado, req.params.id);
-  // Al terminar, se descuenta la comisión del saldo del chofer (una sola vez)
+  const estado = String(req.body.estado || '');
+  const t = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
+  if (!t) return res.status(404).json({ error: 'no existe' });
+  const esChofer = t.driverId && t.driverId === req.u.uid;
+  const esCliente = t.clientId === req.u.uid;
+  if (!esChofer && !esCliente) return res.status(403).json({ error: 'no es tu viaje' });
+
+  const PERMITIDOS = ['llegado', 'encurso', 'terminado', 'cancelado'];
+  if (!PERMITIDOS.includes(estado)) return res.status(400).json({ error: 'estado invalido' });
+  // Los avances del viaje solo los marca el chofer asignado.
+  if (['llegado', 'encurso', 'terminado'].includes(estado) && !esChofer)
+    return res.status(403).json({ error: 'solo el chofer puede marcar eso' });
+
+  // No permitir avanzar un viaje ya terminado/cancelado.
+  if (t.status === 'terminado' || t.status === 'cancelado')
+    return res.status(409).json({ error: 'el viaje ya finalizo' });
+
+  const ahora = Date.now();
+  const campos = ['status=?'];
+  const vals = [estado];
+  if (estado === 'llegado') { campos.push('llegado=?'); vals.push(ahora); }
+  if (estado === 'encurso') { campos.push('encurso=?'); vals.push(ahora); }
+
+  // Al terminar, se descuenta la comision del saldo del chofer (una sola vez).
   if (estado === 'terminado') {
-    const t = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
-    if (t && t.driverId && !t.comision_aplicada) {
+    campos.push('terminado=?'); vals.push(ahora);
+    if (t.driverId && !t.comision_aplicada) {
       const porc = Number(cfg('comision_porc', '15')) || 15;
       const comision = Math.round((Number(t.precio) || 0) * porc / 100);
-      db.prepare('UPDATE trips SET comision=?, comision_aplicada=1 WHERE id=?').run(comision, t.id);
+      campos.push('comision=?', 'comision_aplicada=1');
+      vals.push(comision);
       db.prepare('UPDATE drivers SET saldo = COALESCE(saldo,0) - ? WHERE id=?').run(comision, t.driverId);
     }
   }
+
+  vals.push(req.params.id);
+  db.prepare(`UPDATE trips SET ${campos.join(', ')} WHERE id=?`).run(...vals);
   const up = db.prepare('SELECT * FROM trips WHERE id=?').get(req.params.id);
   io.to('trip_' + req.params.id).emit('viaje_actualizado', up);
   res.json(up);

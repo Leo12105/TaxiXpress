@@ -767,7 +767,8 @@ class _HomeState extends State<Home> {
         onActualizado: (d) => aplicarEstado(d),
         onPos: (p) {
           store.posTaxi = LatLng((p['lat'] as num).toDouble(), (p['lng'] as num).toDouble());
-          if (store.estado == 'aceptado') {
+          if (store.estado == 'aceptado' || store.estado == 'confirmado' ||
+              store.estado == 'llegado' || store.estado == 'encurso') {
             store.mensaje = '🚕 Tu taxi viene en camino. Míralo en el mapa.';
           }
           store.update();
@@ -821,10 +822,12 @@ class _HomeState extends State<Home> {
       store.estado = 'ofrecido';
       store.mensaje = '🚗 ${d['driverNombre']} quiere llevarte.';
       store.update();
-    } else if (status == 'confirmado') {
-      if (store.estado == 'aceptado') return;
-      store.estado = 'aceptado';
-      store.mensaje = '✅ Chofer en camino. ¡Míralo en el mapa!';
+    } else if (status == 'confirmado' || status == 'llegado' || status == 'encurso') {
+      if (store.estado == status) return;
+      store.estado = status;
+      if (status == 'confirmado') store.mensaje = '✅ Chofer en camino. ¡Míralo en el mapa!';
+      if (status == 'llegado') store.mensaje = '📍 Tu chofer llegó. ¡Sube al vehículo!';
+      if (status == 'encurso') store.mensaje = '🚕 Viaje en curso hacia tu destino.';
       store.update();
       // Forzar actualización de posición para ver el taxi
       _consultarPosicionActiva();
@@ -1123,7 +1126,8 @@ class _HomeState extends State<Home> {
     // Ajuste del punto de origen
     if (ajustandoOrigen) return _vistaAjusteOrigen();
     // Si hay un viaje activo, mostramos el mapa en vivo completo
-    if (store.estado == 'aceptado') {
+    if (store.estado == 'aceptado' || store.estado == 'confirmado' ||
+        store.estado == 'llegado' || store.estado == 'encurso') {
       return _mapaEnVivo();
     }
 
@@ -1353,13 +1357,14 @@ class _HomeState extends State<Home> {
                           style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold))))),
             if (store.estado == 'ofrecido' && store.oferta != null)
               _tarjetaOferta(),
-            if (store.estado == 'aceptado')
+            if (store.estado == 'aceptado' || store.estado == 'confirmado' ||
+                store.estado == 'llegado' || store.estado == 'encurso')
               Container(margin: const EdgeInsets.only(top: 8), padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(color: Colors.green[50], border: Border.all(color: Colors.green), borderRadius: BorderRadius.circular(10)),
                 child: Row(children: [
                   const Icon(Icons.check_circle, color: Colors.green),
                   const SizedBox(width: 8),
-                  Expanded(child: Text('Chofer: ${store.choferNombre}\nVa en camino. Míralo en el mapa.',
+                  Expanded(child: Text('Chofer: ${store.choferNombre}\n${store.mensaje}',
                     style: const TextStyle(fontWeight: FontWeight.bold))),
                 ])),
           ]),
@@ -1573,6 +1578,15 @@ class _HomeState extends State<Home> {
         left: 60, right: 60, top: 60, bottom: 230));
   }
 
+  Widget _fase(String txt, Color color) => Container(
+        margin: const EdgeInsets.only(top: 4),
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 10),
+        width: double.infinity,
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+        child: Text(txt, textAlign: TextAlign.center,
+            style: TextStyle(color: color, fontWeight: FontWeight.bold)),
+      );
+
   Widget _tarjetaViajeDetalles() {
     final o = store.oferta ?? {};
     final f = _urlFoto(o['foto']?.toString());
@@ -1596,6 +1610,9 @@ class _HomeState extends State<Home> {
               Telefono.llamar(tel);
             }),
         ]),
+        if (store.estado == 'confirmado') _fase('🚕 En camino a recogerte', Colors.orange),
+        if (store.estado == 'llegado') _fase('📍 Tu chofer llegó', Colors.green),
+        if (store.estado == 'encurso') _fase('➡️ Viaje en curso', CM.navy),
         const Divider(),
         Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
           Column(children: [
