@@ -1324,7 +1324,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
       Positioned.fill(
         child: ml.MapLibreMap(
           key: const ValueKey('mapa-viaje'),
-          styleString: 'https://tiles.openfreemap.org/styles/liberty',
+          styleString: 'https://taxixpress.solution-webs.com/mapas/estilo.json',
           initialCameraPosition: ml.CameraPosition(
             target: ml.LatLng(v.origen.latitude, v.origen.longitude), zoom: 14),
           cameraTargetBounds: ml.CameraTargetBounds(_cubaLatLngBounds),
@@ -1625,7 +1625,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
               Positioned.fill(
                 child: ml.MapLibreMap(
                   key: const ValueKey('mapa-busqueda'),
-                  styleString: 'https://tiles.openfreemap.org/styles/liberty',
+                  styleString: 'https://taxixpress.solution-webs.com/mapas/estilo.json',
                   initialCameraPosition: ml.CameraPosition(
                     target: ml.LatLng(miPos.latitude, miPos.longitude), zoom: 12),
                   cameraTargetBounds: ml.CameraTargetBounds(_cubaLatLngBounds),

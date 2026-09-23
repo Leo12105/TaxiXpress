@@ -1006,7 +1006,7 @@ class _HomeState extends State<Home> {
     final o = store.origen ?? Api.provincia.centro;
     return ml.MapLibreMap(
       key: const ValueKey('mapa-busqueda'),
-      styleString: 'https://tiles.openfreemap.org/styles/liberty',
+      styleString: 'https://taxixpress.solution-webs.com/mapas/estilo.json',
       initialCameraPosition: ml.CameraPosition(
         target: ml.LatLng(o.latitude, o.longitude), zoom: 13),
       cameraTargetBounds: ml.CameraTargetBounds(ml.LatLngBounds(
@@ -1434,7 +1434,7 @@ class _HomeState extends State<Home> {
     return Stack(children: [
       Positioned.fill(child: ml.MapLibreMap(
         key: const ValueKey('mapa-ajuste'),
-        styleString: 'https://tiles.openfreemap.org/styles/liberty',
+        styleString: 'https://taxixpress.solution-webs.com/mapas/estilo.json',
         initialCameraPosition: ml.CameraPosition(
           target: ml.LatLng((store.origen ?? Api.provincia.centro).latitude,
                             (store.origen ?? Api.provincia.centro).longitude),
@@ -1506,7 +1506,7 @@ class _HomeState extends State<Home> {
       Positioned.fill(
         child: ml.MapLibreMap(
           key: const ValueKey('mapa-vivo'),
-          styleString: 'https://tiles.openfreemap.org/styles/liberty',
+          styleString: 'https://taxixpress.solution-webs.com/mapas/estilo.json',
           initialCameraPosition: ml.CameraPosition(
             target: ml.LatLng(target.latitude, target.longitude), zoom: 14),
           cameraTargetBounds: ml.CameraTargetBounds(ml.LatLngBounds(
