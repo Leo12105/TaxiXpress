@@ -818,6 +818,8 @@ class _PantallaChoferState extends State<PantallaChofer> {
   ml.MapLibreMapController? _mlCtrl;
   ml.MapLibreMapController? _mlCtrlViaje;
   LatLng miPos = ApiChofer.provincia.centro;
+  double _pulso = 0;
+  Timer? timerPulso;
   List<Viaje> solicitudes = [];
   Viaje? viajeActivo;
   String faseViaje = ''; // aceptado, llegado, encurso
@@ -888,6 +890,30 @@ class _PantallaChoferState extends State<PantallaChofer> {
     });
     // Si el chofer cerró la app con un viaje en marcha, lo retoma.
     _recuperarViajeActivo();
+    // Onda pulsante en mi posición.
+    timerPulso = Timer.periodic(const Duration(milliseconds: 60), (_) {
+      if (!mounted) return;
+      _pulso += 0.02;
+      if (_pulso > 1) _pulso = 0;
+      _redibujarBusqueda();
+      if (viajeActivo != null) _redibujarViaje();
+    });
+  }
+
+  /// Dibuja mi posición: punto azul con onda pulsante.
+  Future<void> _miPunto(ml.MapLibreMapController c) async {
+    try {
+      await c.addCircle(ml.CircleOptions(
+          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+          circleRadius: 60 + 200 * _pulso,
+          circleColor: '#2196F3',
+          circleOpacity: (1 - _pulso) * 0.35,
+          circleStrokeWidth: 0));
+      await c.addCircle(ml.CircleOptions(
+          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+          circleRadius: 11, circleColor: '#1E88E5',
+          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+    } catch (_) {}
   }
 
   Future<void> _recuperarViajeActivo() async {
@@ -947,6 +973,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
     timerPos?.cancel();
     timerChequeo?.cancel();
     timerRuta?.cancel();
+    timerPulso?.cancel();
     super.dispose();
   }
 
@@ -1022,10 +1049,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
     if (c == null) return;
     try { await c.clearCircles(); } catch (_) { return; }
     try {
-      await c.addCircle(ml.CircleOptions(
-          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-          circleRadius: 10, circleColor: '#2E7D32',
-          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      await _miPunto(c);
       for (final s in solicitudes) {
         await c.addCircle(ml.CircleOptions(
             geometry: ml.LatLng(s.origen.latitude, s.origen.longitude),
@@ -1065,10 +1089,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
             geometry: ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
             lineColor: '#1565C0', lineWidth: 4));
       }
-      await c.addCircle(ml.CircleOptions(
-          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-          circleRadius: 10, circleColor: '#2E7D32',
-          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      await _miPunto(c);
       if (v != null) {
         await c.addCircle(ml.CircleOptions(
             geometry: ml.LatLng(v.origen.latitude, v.origen.longitude),
