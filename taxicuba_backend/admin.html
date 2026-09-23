@@ -18,10 +18,11 @@
     --navy:#0A1E3C; --navy2:#14305C; --gold:#FFC107; --gold2:#FFD54F;
     --cyan:#29B6F6; --white:#fff; --muted:#9fb3c8; --card:#12263f;
     --bg:#0b1b33; --ok:#22c55e; --pend:#f59e0b; --bad:#ef4444;
+    --stroke:rgba(255,255,255,.09);
   }
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
-    background:var(--navy);color:var(--white);min-height:100vh}
+    background:var(--bg);color:var(--white);min-height:100vh;-webkit-tap-highlight-color:transparent}
   a{color:var(--cyan)}
 
   /* ---------- LOGIN ---------- */
@@ -35,7 +36,7 @@
   }
   .login-card{
     width:100%;max-width:400px;background:linear-gradient(180deg,#12263f,#0a1a30);
-    border:1px solid rgba(255,255,255,.08);border-radius:24px;padding:36px 30px;
+    border:1px solid var(--stroke);border-radius:24px;padding:36px 30px;
     box-shadow:0 24px 60px rgba(0,0,0,.45);text-align:center;
   }
   .login-card img{width:84px;height:84px;border-radius:20px;box-shadow:0 10px 26px rgba(255,193,7,.30);margin-bottom:16px}
@@ -55,51 +56,81 @@
 
   /* ---------- DASHBOARD ---------- */
   #panel{display:none;min-height:100vh;background:var(--bg)}
-  .top{
-    position:sticky;top:0;z-index:20;background:rgba(10,30,60,.92);backdrop-filter:blur(10px);
-    border-bottom:1px solid rgba(255,255,255,.08);
+  .wrap{display:flex;min-height:100vh}
+
+  /* Sidebar (escritorio) */
+  .side{
+    width:238px;flex:0 0 238px;background:var(--navy);border-right:1px solid var(--stroke);
+    padding:16px 12px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:4px;
   }
-  .top-in{max-width:1100px;margin:0 auto;padding:12px 16px;display:flex;align-items:center;gap:12px}
-  .top img{width:40px;height:40px;border-radius:11px}
-  .top .t b{display:block;font-size:1.05rem}
-  .top .t span{font-size:.72rem;color:var(--gold);letter-spacing:.5px}
-  .top .sp{margin-left:auto}
-  .btn{border:0;cursor:pointer;font-weight:700;border-radius:12px;padding:9px 16px;transition:.2s;font-size:.9rem}
+  .side .brand{display:flex;align-items:center;gap:10px;padding:6px 8px 16px}
+  .side .brand img{width:40px;height:40px;border-radius:11px}
+  .side .brand b{display:block;font-size:1rem}
+  .side .brand span{font-size:.68rem;color:var(--gold);letter-spacing:.5px}
+  .nav{display:flex;flex-direction:column;gap:4px}
+  .nav a{display:flex;align-items:center;gap:11px;padding:11px 14px;border-radius:12px;color:#dbe7f3;
+    text-decoration:none;font-weight:600;font-size:.92rem;cursor:pointer;transition:.15s}
+  .nav a:hover{background:rgba(255,255,255,.07)}
+  .nav a.on{background:var(--gold);color:var(--navy)}
+  .nav a .b{margin-left:auto;background:var(--bad);color:#fff;font-size:.72rem;font-weight:800;
+    min-width:20px;text-align:center;border-radius:999px;padding:1px 6px}
+  .side .foot{margin-top:auto;display:flex;flex-direction:column;gap:6px}
+  .side .foot .btn{justify-content:flex-start;text-align:left}
+
+  /* Contenido */
+  .content{flex:1;min-width:0;display:flex;flex-direction:column}
+  .topbar{position:sticky;top:0;z-index:20;background:rgba(11,27,51,.92);backdrop-filter:blur(10px);
+    border-bottom:1px solid var(--stroke);padding:12px 18px;display:flex;align-items:center;gap:10px}
+  .topbar .h1{font-size:1.15rem;font-weight:800}
+  .topbar .sub{color:var(--muted);font-size:.78rem;margin-top:1px}
+  .topbar .sp{margin-left:auto}
+  main{max-width:1080px;width:100%;margin:0 auto;padding:20px 18px 70px}
+
+  /* Menú inferior (móvil) */
+  .bottom{display:none;position:fixed;left:0;right:0;bottom:0;z-index:30;background:rgba(10,30,60,.98);
+    backdrop-filter:blur(10px);border-top:1px solid var(--stroke);padding:6px 4px;
+    padding-bottom:calc(6px + env(safe-area-inset-bottom))}
+  .bottom-in{display:flex;justify-content:space-around}
+  .bottom a{display:flex;flex-direction:column;align-items:center;gap:2px;color:#c7d6e6;
+    font-size:.66rem;font-weight:700;text-decoration:none;padding:6px 4px;border-radius:10px;flex:1;position:relative}
+  .bottom a .ic{font-size:1.25rem;line-height:1}
+  .bottom a.on{color:var(--gold)}
+  .bottom a .b{position:absolute;top:2px;right:calc(50% - 20px);background:var(--bad);color:#fff;
+    font-size:.62rem;font-weight:800;min-width:16px;text-align:center;border-radius:999px;padding:0 4px}
+
+  .btn{border:0;cursor:pointer;font-weight:700;border-radius:12px;padding:10px 16px;transition:.2s;font-size:.9rem;
+    display:inline-flex;align-items:center;gap:7px}
   .btn-ghost{background:rgba(255,255,255,.08);color:#fff}
   .btn-ghost:hover{background:rgba(255,255,255,.16)}
   .btn-gold{background:var(--gold);color:var(--navy)}
   .btn-gold:hover{background:var(--gold2)}
   .btn-red{background:var(--bad);color:#fff}
   .btn-green{background:var(--ok);color:#fff}
+  .btn-block{width:100%;justify-content:center}
 
-  main{max-width:1100px;margin:0 auto;padding:20px 16px 60px}
   .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:22px}
-  .stat{background:linear-gradient(180deg,#12263f,#0d2140);border:1px solid rgba(255,255,255,.07);
+  .stat{background:linear-gradient(180deg,#12263f,#0d2140);border:1px solid var(--stroke);
     border-radius:18px;padding:18px}
   .stat .n{font-size:1.9rem;font-weight:800;color:var(--gold)}
   .stat .l{color:var(--muted);font-size:.82rem;margin-top:2px}
   .stat .i{float:right;font-size:1.3rem;opacity:.6}
 
-  .tabs{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
-  .tab{padding:10px 18px;border-radius:12px;background:rgba(255,255,255,.05);cursor:pointer;
-    font-weight:700;font-size:.9rem;border:1px solid transparent;transition:.2s}
-  .tab:hover{background:rgba(255,255,255,.1)}
-  .tab.on{background:var(--gold);color:var(--navy)}
   .sec{display:none}
   .sec.on{display:block}
-
-  .card{background:var(--card);border:1px solid rgba(255,255,255,.07);border-radius:18px;padding:18px;margin-bottom:16px}
-  .card h3{font-size:1rem;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--stroke);border-radius:18px;padding:18px;margin-bottom:16px}
+  .card h3{font-size:1.02rem;margin-bottom:12px;font-weight:800}
   .hint{color:var(--muted);font-size:.82rem}
 
-  input.f{padding:11px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);
-    background:#0c1e37;color:#fff;font-size:.95rem;outline:none;width:130px}
-  input.f:focus{border-color:var(--gold)}
+  input.f,select.f,textarea.f{padding:11px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.16);
+    background:#0c1e37;color:#fff;font-size:.95rem;outline:none;width:100%;font-family:inherit}
+  input.f:focus,select.f:focus,textarea.f:focus{border-color:var(--gold)}
   label.f{display:block;color:var(--muted);font-size:.78rem;margin-bottom:6px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
 
   table{width:100%;border-collapse:collapse}
-  th,td{padding:10px 8px;border-bottom:1px solid rgba(255,255,255,.08);text-align:left;font-size:.88rem;vertical-align:middle}
-  th{color:var(--muted);font-size:.75rem;text-transform:uppercase;letter-spacing:.5px}
+  th,td{padding:10px 8px;border-bottom:1px solid var(--stroke);text-align:left;font-size:.88rem;vertical-align:middle}
+  th{color:var(--muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.5px}
   tr:last-child td{border-bottom:0}
   .pill{display:inline-block;padding:3px 10px;border-radius:999px;font-size:.75rem;font-weight:700}
   .pill.ok{background:rgba(34,197,94,.16);color:var(--ok)}
@@ -113,15 +144,32 @@
   .acts .btn{padding:7px 12px;font-size:.82rem}
   .empty{color:var(--muted);text-align:center;padding:26px}
   .toggle{display:flex;gap:6px;margin-bottom:10px}
-  .toggle button{border:0;cursor:pointer;padding:7px 14px;border-radius:10px;font-size:.82rem;font-weight:700;
+  .toggle button{border:0;cursor:pointer;padding:8px 15px;border-radius:10px;font-size:.82rem;font-weight:700;
     background:rgba(255,255,255,.08);color:#fff}
   .toggle button.on{background:var(--gold);color:var(--navy)}
-  @media(max-width:760px){
-    .stats{grid-template-columns:repeat(2,1fr)}
-    table{font-size:.8rem}
-    .col-hide{display:none}
+
+  /* Tabla -> tarjetas en movil */
+  @media(max-width:900px){
+    .side{display:none}
+    .bottom{display:block}
+    main{padding:16px 12px 96px}
+    .stats{grid-template-columns:repeat(2,1fr);gap:10px}
+    .stat{padding:14px}
+    .stat .n{font-size:1.55rem}
+    .topbar{padding:10px 12px}
+    .topbar .h1{font-size:1.02rem}
+    .grid2,.grid3{grid-template-columns:1fr}
+    table.fichas thead{display:none}
+    table.fichas tr{display:block;border:1px solid var(--stroke);border-radius:14px;padding:10px 12px;margin-bottom:10px;background:#0e2140}
+    table.fichas td{display:block;border:0;padding:4px 0}
+    table.fichas td.col-hide{display:none}
+    .acts{margin-top:6px}
+  }
+  @media(max-width:420px){
+    .btn{padding:9px 12px;font-size:.85rem}
   }
 </style>
+
 </head>
 <body>
 
@@ -139,139 +187,181 @@
 
 <!-- ================= DASHBOARD ================= -->
 <div id="panel">
-  <div class="top">
-    <div class="top-in">
-      <img src="/assets/logo-192.png" alt="TaxiXpress">
-      <div class="t"><b>TaxiXpress Admin</b><span>PANEL DE CONTROL</span></div>
-      <div class="sp"></div>
-      <button class="btn btn-ghost" onclick="cargar()">↻ Actualizar</button>
-      <button class="btn btn-ghost" onclick="descargarAdmin()">📱 App admin</button>
-      <button class="btn btn-ghost" onclick="descargarOperadores()">📱 App operadores</button>
-      <button class="btn btn-ghost" onclick="descargarPruebaCliente()">🧪 Cliente (prueba mapa)</button>
-      <button class="btn btn-ghost" onclick="descargarPruebaChofer()">🧪 Chofer (prueba mapa)</button>
-      <button class="btn btn-ghost" onclick="salir()">Salir</button>
+  <div class="wrap">
+    <!-- Sidebar escritorio -->
+    <aside class="side">
+      <div class="brand">
+        <img src="/assets/logo-192.png" alt="TaxiXpress">
+        <div><b>TaxiXpress</b><span>PANEL DE CONTROL</span></div>
+      </div>
+      <nav class="nav">
+        <a class="nav-a on" data-sec="secChoferes" onclick="tab(this)"><span>👤</span> Choferes <span class="b" id="nChoferes" style="display:none"></span></a>
+        <a class="nav-a" data-sec="secGaraje" onclick="tab(this)"><span>🚗</span> Garaje <span class="b" id="nGaraje" style="display:none"></span></a>
+        <a class="nav-a" data-sec="secTarifas" onclick="tab(this)"><span>💰</span> Tarifas</a>
+        <a class="nav-a" data-sec="secViajes" onclick="tab(this)"><span>🧾</span> Viajes</a>
+        <a class="nav-a" data-sec="secComisiones" onclick="tab(this)"><span>🪙</span> Comisiones <span class="b" id="nCom" style="display:none"></span></a>
+        <a class="nav-a" data-sec="secOperadores" onclick="tab(this)"><span>🎧</span> Operadores</a>
+        <a class="nav-a" data-sec="secApp" onclick="tab(this)"><span>📱</span> App</a>
+      </nav>
+      <div class="foot">
+        <button class="btn btn-ghost" onclick="cargar()">↻ Actualizar</button>
+        <button class="btn btn-ghost" onclick="descargarAdmin()">📱 App admin</button>
+        <button class="btn btn-ghost" onclick="descargarOperadores()">📱 App operadores</button>
+        <button class="btn btn-ghost" onclick="descargarPruebaCliente()">🧪 Cliente (prueba mapa)</button>
+        <button class="btn btn-ghost" onclick="descargarPruebaChofer()">🧪 Chofer (prueba mapa)</button>
+        <button class="btn btn-ghost" onclick="salir()">⎋ Salir</button>
+      </div>
+    </aside>
+
+    <!-- Contenido -->
+    <div class="content">
+      <div class="topbar">
+        <div>
+          <div class="h1" id="tituloSec">Choferes</div>
+          <div class="sub">TaxiXpress · Administración</div>
+        </div>
+        <div class="sp"></div>
+        <button class="btn btn-ghost" onclick="cargar()" title="Actualizar">↻</button>
+        <button class="btn btn-ghost" onclick="salir()" title="Salir">⎋</button>
+      </div>
+
+      <main>
+        <div class="stats">
+          <div class="stat"><span class="i">🧑‍✈️</span><div class="n" id="sAprob">—</div><div class="l">Choferes activos</div></div>
+          <div class="stat"><span class="i">⏳</span><div class="n" id="sPend">—</div><div class="l">Pendientes</div></div>
+          <div class="stat"><span class="i">🚕</span><div class="n" id="sViajes">—</div><div class="l">Viajes totales</div></div>
+          <div class="stat"><span class="i">💵</span><div class="n" id="sCup">—</div><div class="l">CUP en viajes</div></div>
+        </div>
+
+        <!-- CHOFERES -->
+        <div class="sec on" id="secChoferes">
+          <div class="toggle">
+            <button id="tPend" class="on" onclick="filtro('pend')">Pendientes</button>
+            <button id="tTodos" onclick="filtro('todos')">Todos</button>
+          </div>
+          <div class="card"><div id="drivers" class="empty">Cargando...</div></div>
+        </div>
+
+        <!-- GARAJE -->
+        <div class="sec" id="secGaraje">
+          <div class="card"><div id="vehiculos" class="empty">Cargando...</div></div>
+        </div>
+
+        <!-- TARIFAS -->
+        <div class="sec" id="secTarifas">
+          <div class="card">
+            <h3>Tarifas por tipo de vehículo</h3>
+            <p class="hint" style="margin-bottom:14px">Precio = base + (km × precio por km). Cada tipo tiene su tarifa. Las apps lo toman automáticamente.</p>
+            <table id="tablaTarifas">
+              <thead><tr><th>Tipo</th><th>Base (CUP)</th><th>Precio/km (CUP)</th><th>Activo</th></tr></thead>
+              <tbody id="filasTarifas"></tbody>
+            </table>
+            <button class="btn btn-gold" style="margin-top:16px" onclick="guardarTarifas()">Guardar tarifas</button>
+            <p class="hint" id="tarifaActual" style="margin-top:14px"></p>
+          </div>
+        </div>
+
+        <!-- VIAJES -->
+        <div class="sec" id="secViajes">
+          <div class="card"><div id="trips" class="empty">Cargando...</div></div>
+        </div>
+
+        <!-- COMISIONES / BILLETERA -->
+        <div class="sec" id="secComisiones">
+          <div class="card">
+            <h3>Configuración de la comisión</h3>
+            <div class="grid3" style="margin-bottom:12px">
+              <div><label class="f">Comisión (%)</label><input class="f" id="cPorc" type="number"></div>
+              <div><label class="f">Saldo mínimo (CUP)</label><input class="f" id="cMin" type="number"></div>
+              <div><label class="f">Recarga mínima (CUP)</label><input class="f" id="cRec" type="number"></div>
+            </div>
+            <div class="grid2" style="margin-bottom:12px">
+              <div><label class="f">Número de tarjeta (para transferir)</label><input class="f" id="cTarjeta" placeholder="Ej: 9224 1234 5678 9012"></div>
+              <div><label class="f">Número de teléfono (a transferir)</label><input class="f" id="cTel" placeholder="Ej: +53 5xxxxxxx"></div>
+            </div>
+            <label class="f">Nota adicional (opcional)</label>
+            <textarea class="f" id="cDatos" rows="2" style="resize:vertical"></textarea>
+            <label class="f" style="margin-top:10px">Enlace del grupo de WhatsApp de choferes</label>
+            <input class="f" id="cWhatsapp" placeholder="https://chat.whatsapp.com/...">
+            <button class="btn btn-gold" style="margin-top:12px" onclick="guardarComision()">Guardar</button>
+            <p class="hint" id="cEstado" style="margin-top:8px"></p>
+          </div>
+
+          <div class="card">
+            <h3>Recargas por aprobar</h3>
+            <div id="recargas" class="empty">Cargando...</div>
+          </div>
+
+          <div class="card">
+            <h3>Saldos de choferes</h3>
+            <div id="saldos" class="empty">Cargando...</div>
+          </div>
+        </div>
+
+        <!-- OPERADORES -->
+        <div class="sec" id="secOperadores">
+          <div class="card">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+              <h3 style="margin:0;flex:1">Operadores de soporte</h3>
+              <button class="btn btn-gold" onclick="nuevoOperador()">+ Nuevo operador</button>
+            </div>
+            <p class="hint" style="margin-bottom:12px">Los operadores entran a la app TaxiXpress Operadores con el usuario y la contraseña que crees aquí.</p>
+            <div id="operadores" class="empty">Cargando...</div>
+          </div>
+        </div>
+
+        <div class="sec" id="secApp">
+          <div class="card">
+            <h3>Actualización de la app</h3>
+            <p class="hint" style="margin-bottom:14px">Cuando subas una nueva APK al sitio, aumenta la versión aquí. Todos los usuarios verán el aviso para actualizar.</p>
+            <div class="grid2">
+              <div>
+                <h4 style="margin-bottom:8px">🚕 App cliente</h4>
+                <label class="f">Versión publicada</label>
+                <input class="f" id="vCli" placeholder="1.1.0">
+                <label class="f" style="margin-top:10px">URL del APK</label>
+                <input class="f" id="uCli">
+                <label class="f" style="margin-top:10px">Novedades (una por línea)</label>
+                <textarea class="f" id="nCli" rows="4" style="resize:vertical"></textarea>
+                <label style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--muted);font-size:.85rem">
+                  <input type="checkbox" id="oCli" style="width:auto"> Obligatoria
+                </label>
+              </div>
+              <div>
+                <h4 style="margin-bottom:8px">🧑‍✈️ App chofer</h4>
+                <label class="f">Versión publicada</label>
+                <input class="f" id="vCho" placeholder="1.1.0">
+                <label class="f" style="margin-top:10px">URL del APK</label>
+                <input class="f" id="uCho">
+                <label class="f" style="margin-top:10px">Novedades (una por línea)</label>
+                <textarea class="f" id="nCho" rows="4" style="resize:vertical"></textarea>
+                <label style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--muted);font-size:.85rem">
+                  <input type="checkbox" id="oCho" style="width:auto"> Obligatoria
+                </label>
+              </div>
+            </div>
+            <button class="btn btn-gold" style="margin-top:16px" onclick="guardarVersion()">Guardar versión</button>
+            <p class="hint" id="estadoVer" style="margin-top:10px"></p>
+          </div>
+        </div>
+      </main>
     </div>
   </div>
 
-  <main>
-    <div class="stats">
-      <div class="stat"><span class="i">🧑‍✈️</span><div class="n" id="sAprob">—</div><div class="l">Choferes activos</div></div>
-      <div class="stat"><span class="i">⏳</span><div class="n" id="sPend">—</div><div class="l">Pendientes</div></div>
-      <div class="stat"><span class="i">🚕</span><div class="n" id="sViajes">—</div><div class="l">Viajes totales</div></div>
-      <div class="stat"><span class="i">💵</span><div class="n" id="sCup">—</div><div class="l">CUP en viajes</div></div>
+  <!-- Menú inferior (móvil) -->
+  <nav class="bottom">
+    <div class="bottom-in">
+      <a class="nav-a on" data-sec="secChoferes" onclick="tab(this)"><span class="ic">👤</span>Choferes<span class="b" id="mChoferes" style="display:none"></span></a>
+      <a class="nav-a" data-sec="secGaraje" onclick="tab(this)"><span class="ic">🚗</span>Garaje<span class="b" id="mGaraje" style="display:none"></span></a>
+      <a class="nav-a" data-sec="secTarifas" onclick="tab(this)"><span class="ic">💰</span>Tarifas</a>
+      <a class="nav-a" data-sec="secViajes" onclick="tab(this)"><span class="ic">🧾</span>Viajes</a>
+      <a class="nav-a" data-sec="secComisiones" onclick="tab(this)"><span class="ic">🪙</span>Comis.<span class="b" id="mCom" style="display:none"></span></a>
+      <a class="nav-a" data-sec="secOperadores" onclick="tab(this)"><span class="ic">🎧</span>Oper.<span class="b" id="mOper" style="display:none"></span></a>
+      <a class="nav-a" data-sec="secApp" onclick="tab(this)"><span class="ic">📱</span>App</a>
     </div>
-
-    <div class="tabs">
-      <div class="tab on" data-sec="secChoferes" onclick="tab(this)">👤 Choferes</div>
-      <div class="tab" data-sec="secGaraje" onclick="tab(this)">🚗 Garaje</div>
-      <div class="tab" data-sec="secTarifas" onclick="tab(this)">💰 Tarifas</div>
-      <div class="tab" data-sec="secViajes" onclick="tab(this)">🧾 Viajes</div>
-      <div class="tab" data-sec="secComisiones" onclick="tab(this)">🪙 Comisiones</div>
-      <div class="tab" data-sec="secApp" onclick="tab(this)">📱 App</div>
-    </div>
-
-    <!-- CHOFERES -->
-    <div class="sec on" id="secChoferes">
-      <div class="toggle">
-        <button id="tPend" class="on" onclick="filtro('pend')">Pendientes</button>
-        <button id="tTodos" onclick="filtro('todos')">Todos</button>
-      </div>
-      <div class="card"><div id="drivers" class="empty">Cargando...</div></div>
-    </div>
-
-    <!-- GARAJE -->
-    <div class="sec" id="secGaraje">
-      <div class="card"><div id="vehiculos" class="empty">Cargando...</div></div>
-    </div>
-
-    <!-- TARIFAS -->
-    <div class="sec" id="secTarifas">
-      <div class="card">
-        <h3>Tarifas por tipo de vehículo</h3>
-        <p class="hint" style="margin-bottom:14px">Precio = base + (km × precio por km). Cada tipo tiene su tarifa. Las apps lo toman automáticamente.</p>
-        <table id="tablaTarifas">
-          <thead><tr><th>Tipo</th><th>Base (CUP)</th><th>Precio/km (CUP)</th><th>Activo</th></tr></thead>
-          <tbody id="filasTarifas"></tbody>
-        </table>
-        <button class="btn btn-gold" style="margin-top:16px" onclick="guardarTarifas()">Guardar tarifas</button>
-        <p class="hint" id="tarifaActual" style="margin-top:14px"></p>
-      </div>
-    </div>
-
-    <!-- VIAJES -->
-    <div class="sec" id="secViajes">
-      <div class="card"><div id="trips" class="empty">Cargando...</div></div>
-    </div>
-
-    <!-- APP / VERSIÓN -->
-    <!-- COMISIONES / BILLETERA -->
-    <div class="sec" id="secComisiones">
-      <div class="card">
-        <h3>Configuración de la comisión</h3>
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:12px">
-          <div><label class="f">Comisión (%)</label><input class="f" id="cPorc" type="number" style="width:100%"></div>
-          <div><label class="f">Saldo mínimo para trabajar (CUP)</label><input class="f" id="cMin" type="number" style="width:100%"></div>
-          <div><label class="f">Recarga mínima (CUP)</label><input class="f" id="cRec" type="number" style="width:100%"></div>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:12px">
-          <div><label class="f">Número de tarjeta (para transferir)</label><input class="f" id="cTarjeta" style="width:100%" placeholder="Ej: 9224 1234 5678 9012"></div>
-          <div><label class="f">Número de teléfono (a transferir)</label><input class="f" id="cTel" style="width:100%" placeholder="Ej: +53 5xxxxxxx"></div>
-        </div>
-        <label class="f">Nota adicional (opcional)</label>
-        <textarea class="f" id="cDatos" rows="2" style="width:100%;resize:vertical"></textarea>
-        <label class="f" style="margin-top:10px">Enlace del grupo de WhatsApp de choferes</label>
-        <input class="f" id="cWhatsapp" style="width:100%" placeholder="https://chat.whatsapp.com/...">
-        <button class="btn btn-gold" style="margin-top:12px" onclick="guardarComision()">Guardar</button>
-        <p class="hint" id="cEstado" style="margin-top:8px"></p>
-      </div>
-
-      <div class="card">
-        <h3>Recargas por aprobar</h3>
-        <div id="recargas" class="empty">Cargando...</div>
-      </div>
-
-      <div class="card">
-        <h3>Saldos de choferes</h3>
-        <div id="saldos" class="empty">Cargando...</div>
-      </div>
-    </div>
-
-    <div class="sec" id="secApp">
-      <div class="card">
-        <h3>Actualización de la app</h3>
-        <p class="hint" style="margin-bottom:14px">Cuando subas una nueva APK al sitio, aumenta la versión aquí. Todos los usuarios verán el aviso para actualizar (bloqueante).</p>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
-          <div>
-            <h4 style="margin-bottom:8px">🚕 App cliente</h4>
-            <label class="f">Versión publicada</label>
-            <input class="f" id="vCli" placeholder="1.1.0" style="width:100%">
-            <label class="f" style="margin-top:10px">URL del APK</label>
-            <input class="f" id="uCli" style="width:100%">
-            <label class="f" style="margin-top:10px">Novedades (una por línea)</label>
-            <textarea class="f" id="nCli" rows="4" style="width:100%;resize:vertical"></textarea>
-            <label style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--muted);font-size:.85rem">
-              <input type="checkbox" id="oCli"> Obligatoria
-            </label>
-          </div>
-          <div>
-            <h4 style="margin-bottom:8px">🧑‍✈️ App chofer</h4>
-            <label class="f">Versión publicada</label>
-            <input class="f" id="vCho" placeholder="1.1.0" style="width:100%">
-            <label class="f" style="margin-top:10px">URL del APK</label>
-            <input class="f" id="uCho" style="width:100%">
-            <label class="f" style="margin-top:10px">Novedades (una por línea)</label>
-            <textarea class="f" id="nCho" rows="4" style="width:100%;resize:vertical"></textarea>
-            <label style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--muted);font-size:.85rem">
-              <input type="checkbox" id="oCho"> Obligatoria
-            </label>
-          </div>
-        </div>
-        <button class="btn btn-gold" style="margin-top:16px" onclick="guardarVersion()">Guardar versión</button>
-        <p class="hint" id="estadoVer" style="margin-top:10px"></p>
-      </div>
-    </div>
-  </main>
+  </nav>
 </div>
+
 
 <!-- Modal de detalles del chofer -->
 <div id="modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:100;overflow:auto;padding:20px">
@@ -332,11 +422,73 @@
   }
 
   function tab(el){
-    document.querySelectorAll('.tab').forEach(t=>t.classList.remove('on'));
+    const sec = el.dataset.sec;
+    document.querySelectorAll('.nav-a').forEach(t=>t.classList.toggle('on', t.dataset.sec===sec));
     document.querySelectorAll('.sec').forEach(s=>s.classList.remove('on'));
-    el.classList.add('on');
-    $(el.dataset.sec).classList.add('on');
+    const objetivo = $(sec);
+    if(objetivo) objetivo.classList.add('on');
+    const tit = {secChoferes:'Choferes',secGaraje:'Garaje',secTarifas:'Tarifas',secViajes:'Viajes',
+      secComisiones:'Comisiones y billetera',secOperadores:'Operadores de soporte',secApp:'Aplicaciones'};
+    $('tituloSec').textContent = tit[sec] || '';
+    window.scrollTo({top:0,behavior:'smooth'});
   }
+
+  function badges(){
+    const set=(id,n)=>{ const e=$(id); if(!e) return; if(n>0){e.style.display='inline-block';e.textContent=n;} else e.style.display='none'; };
+    set('nChoferes',pendChoferes); set('mChoferes',pendChoferes);
+    set('nGaraje',pendVehiculos); set('mGaraje',pendVehiculos);
+    set('nCom',pendRecargas); set('mCom',pendRecargas);
+  }
+
+  // ---- Operadores ----
+  async function cargarOperadores(){
+    const cont = $('operadores'); if(!cont) return;
+    try{
+      const ops = await fetch('admin/operadores',{headers:headers()}).then(r=>r.json());
+      if(!Array.isArray(ops) || !ops.length){ cont.innerHTML='<div class="empty">No hay operadores. Crea el primero con “+ Nuevo operador”.</div>'; return; }
+      cont.innerHTML = '<table class="fichas"><tr><th>Nombre</th><th class="col-hide">Usuario</th><th>Estado</th><th>Acciones</th></tr>' +
+        ops.map(o=>`<tr>
+          <td><b>${o.nombre||''}</b></td>
+          <td class="col-hide">${o.usuario||''}</td>
+          <td>${o.activo==1?'<span class="pill ok">Activo</span>':'<span class="pill no">Desactivado</span>'}</td>
+          <td><div class="acts">
+            <button class="btn btn-ghost" onclick="claveOperador('${o.id}','${(o.nombre||'').replace(/'/g,'')}')">Contraseña</button>
+            <button class="btn btn-ghost" onclick="estadoOperador('${o.id}', ${o.activo==1?0:1})">${o.activo==1?'Desactivar':'Activar'}</button>
+            <button class="btn btn-red" onclick="eliminarOperador('${o.id}','${(o.nombre||'').replace(/'/g,'')}')">Eliminar</button>
+          </div></td>
+        </tr>`).join('') + '</table>';
+    }catch(e){ cont.innerHTML='<div class="empty">Error al cargar operadores.</div>'; }
+  }
+  async function nuevoOperador(){
+    const nombre = prompt('Nombre del operador (lo verá el chofer, ej: Leo):');
+    if(!nombre) return;
+    const usuario = prompt('Usuario para entrar (ej: leo):');
+    if(!usuario) return;
+    const clave = prompt('Contraseña (mínimo 6 caracteres):');
+    if(!clave) return;
+    const r = await fetch('admin/operadores',{method:'POST',headers:headers(),body:JSON.stringify({nombre,usuario,clave})});
+    const j = await r.json().catch(()=>({}));
+    if(r.status!=200){ alert(j.error||'No se pudo crear'); return; }
+    cargarOperadores();
+  }
+  async function claveOperador(id,nombre){
+    const clave = prompt('Nueva contraseña para '+nombre+' (mínimo 6):');
+    if(!clave) return;
+    const r = await fetch('admin/operadores/clave',{method:'POST',headers:headers(),body:JSON.stringify({id,clave})});
+    const j = await r.json().catch(()=>({}));
+    if(r.status!=200){ alert(j.error||'No se pudo cambiar'); return; }
+    alert('Contraseña cambiada');
+  }
+  async function estadoOperador(id,activo){
+    await fetch('admin/operadores/estado',{method:'POST',headers:headers(),body:JSON.stringify({id,activo:activo==1})});
+    cargarOperadores();
+  }
+  async function eliminarOperador(id,nombre){
+    if(!confirm('¿Eliminar al operador '+nombre+'?')) return;
+    await fetch('admin/operadores/eliminar',{method:'POST',headers:headers(),body:JSON.stringify({id})});
+    cargarOperadores();
+  }
+  let pendChoferes=0, pendVehiculos=0, pendRecargas=0;
 
   function filtro(f){
     verTodos = (f==='todos');
@@ -361,7 +513,7 @@
     let lista = cacheDrivers;
     if(!verTodos) lista = lista.filter(x=>!x.aprobado);
     if(!lista.length){ cont.innerHTML = '<div class="empty">'+(verTodos?'No hay choferes registrados.':'No hay solicitudes pendientes. 🎉')+'</div>'; return; }
-    cont.innerHTML = '<table><tr><th>Chofer</th><th class="col-hide">Teléfono</th><th class="col-hide">Vehículo</th><th>Fotos (perfil · vehículo · matrícula · licencia frente · atrás)</th><th>Estado</th><th>Acciones</th></tr>' +
+    cont.innerHTML = '<table class="fichas"><tr><th>Chofer</th><th class="col-hide">Teléfono</th><th class="col-hide">Vehículo</th><th>Fotos (perfil · vehículo · matrícula · licencia frente · atrás)</th><th>Estado</th><th>Acciones</th></tr>' +
       lista.map(x=>{
         const est = x.aprobado ? '<span class="pill ok">Aprobado</span>' : '<span class="pill pend">Pendiente</span>';
         const thumb = (u, t) => u ? `<a href="${fotoUrl(u)}" target="_blank" title="${t}"><img class="thumb" src="${fotoUrl(u)}"></a>` : '';
@@ -416,7 +568,7 @@
       const lista = Array.isArray(v)?v:[];
       $('sViajes').textContent = lista.length;
       $('sCup').textContent = lista.reduce((a,x)=>a+(Number(x.precio)||0),0).toFixed(0);
-      $('trips').innerHTML = lista.length ? '<table><tr><th>#</th><th>Cliente</th><th class="col-hide">Distancia</th><th>Precio</th><th>Estado</th><th class="col-hide">Chofer</th></tr>' +
+      $('trips').innerHTML = lista.length ? '<table class="fichas"><tr><th>#</th><th>Cliente</th><th class="col-hide">Distancia</th><th>Precio</th><th>Estado</th><th class="col-hide">Chofer</th></tr>' +
         lista.map(x=>`<tr><td>${x.id}</td><td>${x.clienteNombre||x.clientId||''}</td><td class="col-hide">${x.km!=null?(+x.km).toFixed(1)+' km':'—'}</td><td><b>${x.precio!=null?(+x.precio).toFixed(0):'—'} CUP</b></td><td>${estTrip(x.status)}</td><td class="col-hide">${x.driverNombre||'—'}</td></tr>`).join('')+'</table>'
         : '<div class="empty">Aún no hay viajes.</div>';
     }catch(e){}
@@ -424,6 +576,19 @@
     try{ await cargarVersion(); }catch(e){}
     // Comisión / billetera
     try{ await cargarComision(); }catch(e){}
+    // Operadores
+    try{ await cargarOperadores(); }catch(e){}
+    // Contadores pendientes (badges)
+    try{
+      const d = cacheDrivers || [];
+      pendChoferes = d.filter(x=>!x.aprobado).length;
+      const g2 = await fetch('admin/vehiculos',{headers:headers()}).then(r=>r.json());
+      pendVehiculos = Array.isArray(g2)?g2.length:0;
+      const rc = await fetch('admin/recargas',{headers:headers()}).then(r=>r.json());
+      pendRecargas = Array.isArray(rc)?rc.filter(x=>x.estado==='pendiente').length:0;
+      badges();
+      $('sPend').textContent = pendChoferes;
+    }catch(e){}
   }
 
   // ---- Comisión y billetera ----
@@ -457,14 +622,14 @@
         : `<span class="pill ${color}">${x.estado}</span>`;
       return `<tr><td>${x.driverNombre||x.driverId}<br><small>${x.driverTelefono||''}</small></td><td><b>${(x.monto||0).toFixed(0)} CUP</b></td><td>${comp}</td><td>${acts}</td></tr>`;
     };
-    $('recargas').innerHTML = (pend.length? '<table><tr><th>Chofer</th><th>Monto</th><th>Comprobante</th><th>Acciones</th></tr>'+pend.map(fila).join('')+'</table>' : '<div class="empty">No hay recargas pendientes.</div>')
+    $('recargas').innerHTML = (pend.length? '<table class="fichas"><tr><th>Chofer</th><th>Monto</th><th>Comprobante</th><th>Acciones</th></tr>'+pend.map(fila).join('')+'</table>' : '<div class="empty">No hay recargas pendientes.</div>')
       + (otros.length? '<div class="hint" style="margin-top:12px">Últimas resueltas</div><table>'+ (otros.slice(0,10).map(fila).join('')) +'</table>' : '');
   }
   async function aprobarRecarga(id){ await fetch('admin/recarga/aprobar',{method:'POST',headers:headers(),body:JSON.stringify({id})}); cargarRecargas(); cargarSaldos(); }
   async function rechazarRecarga(id){ if(!confirm('¿Rechazar esta recarga?'))return; await fetch('admin/recarga/rechazar',{method:'POST',headers:headers(),body:JSON.stringify({id})}); cargarRecargas(); }
   async function cargarSaldos(){
     const s = await fetch('admin/saldos',{headers:headers()}).then(r=>r.json());
-    $('saldos').innerHTML = s.length ? '<table><tr><th>Chofer</th><th>Tipo</th><th>Saldo</th><th>Estado</th></tr>' +
+    $('saldos').innerHTML = s.length ? '<table class="fichas"><tr><th>Chofer</th><th>Tipo</th><th>Saldo</th><th>Estado</th></tr>' +
       s.map(x=>`<tr><td>${x.nombre||''}<br><small>${x.telefono||''}</small></td><td>${x.categoria||'—'}</td><td><b>${(x.saldo||0).toFixed(0)} CUP</b></td><td>${x.aprobado?'✅':'⏳'}</td></tr>`).join('')+'</table>' : '<div class="empty">Sin choferes.</div>';
   }
 
