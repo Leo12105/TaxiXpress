@@ -498,6 +498,7 @@ class _HomeState extends State<Home> {
   Timer? timerPulso;
   ml.Circle? _ondaCirculo; // círculo de la onda (se actualiza, no se redibuja)
   ml.Circle? _yoCirculo; // punto azul central
+  ml.Symbol? _yoFlecha; // flecha de rumbo sobre el punto
   List<Map<String, dynamic>> choferesCercanos = [];
 
   @override
@@ -529,6 +530,11 @@ class _HomeState extends State<Home> {
     if (_yoCirculo != null) {
       c.updateCircle(_yoCirculo!, ml.CircleOptions(geometry: ml.LatLng(u.latitude, u.longitude)));
     }
+    if (_yoFlecha != null) {
+      c.updateSymbol(_yoFlecha!, ml.SymbolOptions(
+          geometry: ml.LatLng(u.latitude, u.longitude),
+          iconRotate: _rumbo >= 0 ? _rumbo : 0));
+    }
   }
 
   /// Crea (una sola vez) el punto azul y su onda.
@@ -546,6 +552,13 @@ class _HomeState extends State<Home> {
           geometry: ml.LatLng(u.latitude, u.longitude),
           circleRadius: 8, circleColor: '#1E88E5',
           circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      // Flecha de rumbo (brújula) sobre el punto.
+      try {
+        _yoFlecha = await c.addSymbol(ml.SymbolOptions(
+            geometry: ml.LatLng(u.latitude, u.longitude),
+            iconImage: 'yo_azul', iconSize: 0.30,
+            iconRotate: _rumbo >= 0 ? _rumbo : 0));
+      } catch (_) {}
     } catch (_) {}
   }
 
@@ -1091,6 +1104,7 @@ class _HomeState extends State<Home> {
       await c.clearSymbols();
       _ondaCirculo = null; // las referencias ya no valen tras limpiar
       _yoCirculo = null;
+      _yoFlecha = null;
     } catch (_) { return; }
     try {
       if (store.ruta.length >= 2) {

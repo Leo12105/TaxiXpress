@@ -38,6 +38,14 @@ class MainActivity : FlutterActivity() {
         override fun onProviderDisabled(p: String) {}
     }
 
+    /// Sube el cache de teselas del mapa (para conexiones lentas en Cuba).
+    private fun configurarCacheMapa() {
+        try {
+            org.maplibre.android.offline.OfflineManager.getInstance(this)
+                .setMaximumAmbientCacheSize(250L * 1024 * 1024, null)
+        } catch (_: Throwable) {}
+    }
+
     override fun onResume() {
         super.onResume()
         enPrimerPlano = true
@@ -53,6 +61,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        configurarCacheMapa()
 
         // ---- Ubicación ----
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CANAL)

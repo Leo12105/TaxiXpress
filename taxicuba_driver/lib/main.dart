@@ -822,6 +822,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   Timer? timerPulso;
   ml.Circle? _ondaCirculo;
   ml.Circle? _yoCirculo;
+  ml.Symbol? _yoFlecha;
   List<Viaje> solicitudes = [];
   Viaje? viajeActivo;
   String faseViaje = ''; // aceptado, llegado, encurso
@@ -908,6 +909,9 @@ class _PantallaChoferState extends State<PantallaChofer> {
     if (_yoCirculo != null) {
       c.updateCircle(_yoCirculo!, ml.CircleOptions(geometry: ml.LatLng(miPos.latitude, miPos.longitude)));
     }
+    if (_yoFlecha != null) {
+      c.updateSymbol(_yoFlecha!, ml.SymbolOptions(geometry: ml.LatLng(miPos.latitude, miPos.longitude)));
+    }
   }
 
   /// Dibuja mi posición: punto azul con onda pulsante.
@@ -923,6 +927,11 @@ class _PantallaChoferState extends State<PantallaChofer> {
           geometry: ml.LatLng(miPos.latitude, miPos.longitude),
           circleRadius: 8, circleColor: '#1E88E5',
           circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      try {
+        _yoFlecha = await c.addSymbol(ml.SymbolOptions(
+            geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+            iconImage: 'yo_azul', iconSize: 0.30));
+      } catch (_) {}
     } catch (_) {}
   }
 
@@ -1057,7 +1066,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   Future<void> _redibujarBusqueda() async {
     final c = _mlCtrl;
     if (c == null) return;
-    try { await c.clearCircles(); _ondaCirculo=null; _yoCirculo=null; } catch (_) { return; }
+    try { await c.clearCircles(); _ondaCirculo=null; _yoCirculo=null; _yoFlecha=null; } catch (_) { return; }
     try {
       await _miPunto(c);
       for (final s in solicitudes) {
@@ -1091,7 +1100,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   Future<void> _redibujarViaje() async {
     final c = _mlCtrlViaje;
     if (c == null) return;
-    try { await c.clearLines(); await c.clearCircles(); _ondaCirculo=null; _yoCirculo=null; } catch (_) { return; }
+    try { await c.clearLines(); await c.clearCircles(); _ondaCirculo=null; _yoCirculo=null; _yoFlecha=null; } catch (_) { return; }
     final v = viajeActivo;
     try {
       if (ruta.length >= 2) {

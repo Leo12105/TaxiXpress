@@ -59,6 +59,15 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {}
     }
 
+    /// Sube el cache de teselas del mapa (para conexiones lentas en Cuba):
+    /// guarda las zonas vistas y no las vuelve a pedir. 250 MB.
+    private fun configurarCacheMapa() {
+        try {
+            org.maplibre.android.offline.OfflineManager.getInstance(this)
+                .setMaximumAmbientCacheSize(250L * 1024 * 1024, null)
+        } catch (_: Throwable) {}
+    }
+
     override fun onResume() {
         super.onResume()
         // Al volver al frente, Android pudo haber degradado o quitado el permiso
@@ -70,6 +79,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        configurarCacheMapa()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CANAL)
             .setMethodCallHandler { llamada, res ->
                 when (llamada.method) {
