@@ -492,10 +492,12 @@ class _HomeState extends State<Home> {
   Timer? timerMiPos; // sigue tu ubicación en vivo
   bool _origenManual = false; // true si el usuario fijó el origen a mano
   LatLng? _ultimoGeo; // última posición usada para geocodificar la dirección
-  LatLng? _miUbicacion; // mi posición real (para la flecha azul)
-  double _rumbo = -1; // rumbo (brújula) para la flecha de mi ubicación
+  LatLng? _miUbicacion; // mi posición real
+  double _rumbo = -1; // rumbo (brújula)
   double _pulso = 0; // 0..1 animación de la onda azul de mi ubicación
   Timer? timerPulso;
+  ml.Circle? _ondaCirculo; // círculo de la onda (se actualiza, no se redibuja)
+  ml.Circle? _yoCirculo; // punto azul central
   List<Map<String, dynamic>> choferesCercanos = [];
 
   @override
@@ -507,67 +509,43 @@ class _HomeState extends State<Home> {
     cargarTarifas();
     timerDrivers = Timer.periodic(const Duration(seconds: 5), (_) => _cargarDrivers());
     timerMiPos = Timer.periodic(const Duration(seconds: 3), (_) => _seguirMiPosicion());
-    // Onda azul pulsante en mi ubicación (como Google Maps).
-    timerPulso = Timer.periodic(const Duration(milliseconds: 60), (_) {
-      if (!mounted || _miUbicacion == null) return;
-      _pulso += 0.02;
-      if (_pulso > 1) _pulso = 0;
-      _redibujarMapaPulso();
-    });
+    // Onda azul pulsante: solo actualiza el círculo (sin borrar el mapa).
+    timerPulso = Timer.periodic(const Duration(milliseconds: 50), (_) => _animarPulso());
   }
 
-  void dispose2() { timerPulso?.cancel(); }
-
-  /// Redibuja solo el punto/onda de mi ubicación (sin tocar el resto).
-  Future<void> _redibujarMapaPulso() async {
+  /// Anima la onda azul sin redibujar el mapa (evita el parpadeo).
+  void _animarPulso() {
     final c = _mlCtrl;
-    if (c == null || _miUbicacion == null) return;
-    try {
-      await c.clearCircles();
-      _dibujarMiUbicacion(c);
-      // Vuelve a poner los marcadores (origen manual, destino, paradas)
-      if (_origenManual && store.origen != null) {
-        await c.addCircle(ml.CircleOptions(
-            geometry: ml.LatLng(store.origen!.latitude, store.origen!.longitude),
-            circleRadius: 9, circleColor: '#2E7D32',
-            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
-      }
-      if (store.destino != null) {
-        await c.addCircle(ml.CircleOptions(
-            geometry: ml.LatLng(store.destino!.latitude, store.destino!.longitude),
-            circleRadius: 9, circleColor: '#D32F2F',
-            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
-      }
-      for (final p in store.paradas) {
-        await c.addCircle(ml.CircleOptions(
-            geometry: ml.LatLng(p.latitude, p.longitude),
-            circleRadius: 8, circleColor: '#F57C00',
-            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
-      }
-    } catch (_) {}
+    if (c == null) return;
+    _pulso += 0.03;
+    if (_pulso > 1) _pulso = 0;
+    final u = _miUbicacion;
+    if (u == null) return;
+    final radio = 6 + 30 * _pulso; // onda pequeña (6 a 36 m)
+    final opacidad = (1 - _pulso) * 0.35;
+    if (_ondaCirculo != null) {
+      c.updateCircle(_ondaCirculo!, ml.CircleOptions(circleRadius: radio, circleOpacity: opacidad));
+    }
+    if (_yoCirculo != null) {
+      c.updateCircle(_yoCirculo!, ml.CircleOptions(geometry: ml.LatLng(u.latitude, u.longitude)));
+    }
   }
 
-  /// Dibuja el punto azul con la onda pulsante (se llama desde redibujar).
+  /// Crea (una sola vez) el punto azul y su onda.
   Future<void> _dibujarMiUbicacion(ml.MapLibreMapController c) async {
     final u = _miUbicacion;
     if (u == null) return;
-    final radio = 60 + 200 * _pulso; // la onda crece
-    final opacidad = (1 - _pulso) * 0.35; // y se desvanece
     try {
-      // Onda que se expande
-      await c.addCircle(ml.CircleOptions(
+      _ondaCirculo = await c.addCircle(ml.CircleOptions(
           geometry: ml.LatLng(u.latitude, u.longitude),
-          circleRadius: radio,
-          circleColor: '#2196F3',
-          circleOpacity: opacidad,
-          circleStrokeWidth: 0));
-      // Punto central sólido
-      await c.addCircle(ml.CircleOptions(
-          geometry: ml.LatLng(u.latitude, u.longitude),
-          circleRadius: 11,
+          circleRadius: 6 + 30 * _pulso,
           circleColor: '#1E88E5',
-          circleStrokeColor: '#FFFFFF',
-          circleStrokeWidth: 3));
+          circleOpacity: (1 - _pulso) * 0.35,
+          circleStrokeWidth: 0));
+      _yoCirculo = await c.addCircle(ml.CircleOptions(
+          geometry: ml.LatLng(u.latitude, u.longitude),
+          circleRadius: 8, circleColor: '#1E88E5',
+          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
     } catch (_) {}
   }
 
@@ -1111,6 +1089,8 @@ class _HomeState extends State<Home> {
       await c.clearLines();
       await c.clearCircles();
       await c.clearSymbols();
+      _ondaCirculo = null; // las referencias ya no valen tras limpiar
+      _yoCirculo = null;
     } catch (_) { return; }
     try {
       if (store.ruta.length >= 2) {
