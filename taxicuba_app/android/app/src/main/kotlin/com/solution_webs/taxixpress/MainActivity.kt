@@ -59,12 +59,14 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {}
     }
 
-    /// Sube el cache de teselas del mapa (para conexiones lentas en Cuba):
-    /// guarda las zonas vistas y no las vuelve a pedir. 250 MB.
+    /// Sube el cache de teselas del mapa (clave para conexiones lentas).
+    /// Se usa reflexion para no depender del classpath del plugin.
     private fun configurarCacheMapa() {
         try {
-            org.maplibre.android.offline.OfflineManager.getInstance(this)
-                .setMaximumAmbientCacheSize(250L * 1024 * 1024, null)
+            val cls = Class.forName("org.maplibre.android.offline.OfflineManager")
+            val inst = cls.getMethod("getInstance", android.content.Context::class.java).invoke(null, this)
+            val m = cls.getMethod("setMaximumAmbientCacheSize", Long::class.javaPrimitiveType, Class.forName("org.maplibre.android.offline.OfflineManager\$FileSourceCallback"))
+            m.invoke(inst, 250L * 1024 * 1024, null)
         } catch (_: Throwable) {}
     }
 
