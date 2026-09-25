@@ -505,6 +505,13 @@ class _HomeState extends State<Home> {
   double _taxiT = 1; // 0..1 avance del tramo
   int _taxiIni = 0; // ms en que arrancó el tramo
   int _taxiDur = 1200; // duración del deslizamiento (ms)
+  // --- Interpolación de MI ubicación (punto azul) ---
+  ml.Symbol? _yoSymbol; // ícono de mi ubicación (se mueve, no se redibuja)
+  LatLng? _yoDesde;
+  LatLng? _yoHasta;
+  double _yoT = 1;
+  int _yoIni = 0;
+  int _yoDur = 900;
 
   @override
   void initState() {
@@ -515,8 +522,37 @@ class _HomeState extends State<Home> {
     cargarTarifas();
     timerDrivers = Timer.periodic(const Duration(seconds: 5), (_) => _cargarDrivers());
     timerMiPos = Timer.periodic(const Duration(seconds: 3), (_) => _seguirMiPosicion());
-    // Anima el taxi suavemente entre posiciones (interpolación).
-    timerTaxi = Timer.periodic(const Duration(milliseconds: 50), (_) => _animarTaxi());
+    // Anima el taxi y mi punto suavemente (interpolación).
+    timerTaxi = Timer.periodic(const Duration(milliseconds: 50), (_) { _animarTaxi(); _animarYo(); });
+  }
+
+  /// Guarda mi nueva posición y arranca el deslizamiento desde la anterior.
+  void _setMiUbicacion(LatLng nueva, double rumbo) {
+    final prev = _miUbicacion;
+    _miUbicacion = nueva;
+    _rumbo = rumbo;
+    _yoDesde = prev ?? nueva;
+    _yoHasta = nueva;
+    _yoIni = DateTime.now().millisecondsSinceEpoch;
+    final d = _haversine(_yoDesde!, _yoHasta!);
+    _yoDur = (500 + d * 400).clamp(500, 2000).toInt();
+    _yoT = 0;
+  }
+
+  /// Desliza mi punto azul entre la posición anterior y la nueva.
+  void _animarYo() {
+    final c = _mlCtrlVivo ?? _mlCtrl;
+    if (c == null || _yoSymbol == null || _yoDesde == null || _yoHasta == null) return;
+    final ahora = DateTime.now().millisecondsSinceEpoch;
+    _yoT = ((ahora - _yoIni) / _yoDur).clamp(0.0, 1.0);
+    final a = _yoDesde!, b = _yoHasta!;
+    final lat = a.latitude + (b.latitude - a.latitude) * _yoT;
+    final lng = a.longitude + (b.longitude - a.longitude) * _yoT;
+    try {
+      c.updateSymbol(_yoSymbol!, ml.SymbolOptions(
+          geometry: ml.LatLng(lat, lng),
+          iconRotate: _rumbo >= 0 ? _rumbo : 0));
+    } catch (_) {}
   }
 
   /// Guarda la nueva posición del taxi y arranca el deslizamiento desde la anterior.
@@ -555,8 +591,7 @@ class _HomeState extends State<Home> {
     try {
       final (p, h) = await Gps.posicionRapida();
       if (!mounted) return;
-      _miUbicacion = p;
-      _rumbo = h;
+      _setMiUbicacion(p, h);
       // El origen sigue tu GPS solo si no lo fijaste a mano.
       if (!_origenManual) {
         final prev = store.origen;
@@ -941,6 +976,7 @@ class _HomeState extends State<Home> {
     store.km = 0; store.estado = 'idle'; store.choferNombre = '';
     store.choferId = ''; store.tripId = 0; store.oferta = null; store.posTaxi = null;
     _taxiSymbol = null; _taxiDesde = null; _taxiHasta = null;
+    _yoSymbol = null; _yoDesde = null; _yoHasta = null;
     store.mensaje = 'Limpio. Marca origen de nuevo.';
     store.update();
   }
@@ -1090,7 +1126,7 @@ class _HomeState extends State<Home> {
     try {
       await c.clearLines();
       await c.clearCircles();
-      await c.clearSymbols();
+      // NO borramos los símbolos: así mi punto azul y el taxi no parpadean.
     } catch (_) { return; }
     try {
       if (store.ruta.length >= 2) {
@@ -1098,13 +1134,14 @@ class _HomeState extends State<Home> {
             geometry: store.ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
             lineColor: '#1565C0', lineWidth: 4));
       }
-      // Mi ubicación: punto azul con flecha (rumbo de la brújula).
-      if (_miUbicacion != null) {
+      // Mi ubicación: se crea una sola vez y luego se mueve interpolada.
+      if (_miUbicacion != null && _yoSymbol == null) {
         try {
-          await c.addSymbol(ml.SymbolOptions(
+          _yoSymbol = await c.addSymbol(ml.SymbolOptions(
               geometry: ml.LatLng(_miUbicacion!.latitude, _miUbicacion!.longitude),
               iconImage: 'yo_azul', iconSize: 0.42,
               iconRotate: _rumbo >= 0 ? _rumbo : 0));
+          _yoDesde = _miUbicacion; _yoHasta = _miUbicacion; _yoT = 1;
         } catch (_) {}
       }
       // Si fijaste el origen a mano, se marca aparte (verde).
@@ -1126,10 +1163,13 @@ class _HomeState extends State<Home> {
             circleRadius: 8, circleColor: '#F57C00',
             circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
       }
-      if (store.posTaxi != null) {
-        await c.addSymbol(ml.SymbolOptions(
-            geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
-            iconImage: 'veh_auto', iconSize: 0.8));
+      if (store.posTaxi != null && _taxiSymbol == null) {
+        try {
+          _taxiSymbol = await c.addSymbol(ml.SymbolOptions(
+              geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
+              iconImage: 'veh_auto', iconSize: 0.8));
+          _taxiDesde = store.posTaxi; _taxiHasta = store.posTaxi; _taxiT = 1;
+        } catch (_) {}
       }
       for (final ch in choferesCercanos) {
         final pos = ch['pos'];
@@ -1600,13 +1640,14 @@ class _HomeState extends State<Home> {
           _taxiHasta = store.posTaxi;
         } catch (_) {}
       }
-      // Mi ubicación (flecha azul) en la vista en vivo.
-      if (_miUbicacion != null) {
+      // Mi ubicación (flecha azul): se crea una sola vez y se mueve interpolada.
+      if (_miUbicacion != null && _yoSymbol == null) {
         try {
-          await c.addSymbol(ml.SymbolOptions(
+          _yoSymbol = await c.addSymbol(ml.SymbolOptions(
               geometry: ml.LatLng(_miUbicacion!.latitude, _miUbicacion!.longitude),
               iconImage: 'yo_azul', iconSize: 0.42,
               iconRotate: _rumbo >= 0 ? _rumbo : 0));
+          _yoDesde = _miUbicacion; _yoHasta = _miUbicacion; _yoT = 1;
         } catch (_) {}
       }
       if (store.destino != null) {
