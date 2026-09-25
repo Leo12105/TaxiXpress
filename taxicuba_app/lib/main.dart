@@ -548,16 +548,18 @@ class _HomeState extends State<Home> {
           circleColor: '#1E88E5',
           circleOpacity: (1 - _pulso) * 0.35,
           circleStrokeWidth: 0));
-      // La flecha de rumbo (con su círculo azul propio dentro del PNG).
-      // No se pone círculo debajo para que no la tape (maplibre pinta los
-      // "circle" por encima de los "symbol").
+      // Punto azul grande de base.
+      _yoCirculo = await c.addCircle(ml.CircleOptions(
+          geometry: ml.LatLng(u.latitude, u.longitude),
+          circleRadius: 13, circleColor: '#1E88E5',
+          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 4));
+      // Flecha de rumbo (brújula) sobre el punto, bien visible.
       try {
         _yoFlecha = await c.addSymbol(ml.SymbolOptions(
             geometry: ml.LatLng(u.latitude, u.longitude),
-            iconImage: 'yo_azul', iconSize: 0.12,
+            iconImage: 'yo_azul', iconSize: 0.5,
             iconRotate: _rumbo >= 0 ? _rumbo : 0));
       } catch (_) {}
-      _yoCirculo = null;
     } catch (_) {}
   }
 
