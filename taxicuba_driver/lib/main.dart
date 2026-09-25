@@ -923,15 +923,13 @@ class _PantallaChoferState extends State<PantallaChofer> {
           circleColor: '#1E88E5',
           circleOpacity: (1 - _pulso) * 0.35,
           circleStrokeWidth: 0));
-      _yoCirculo = await c.addCircle(ml.CircleOptions(
-          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-          circleRadius: 8, circleColor: '#1E88E5',
-          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      // Flecha de rumbo (el PNG ya trae el punto azul).
       try {
         _yoFlecha = await c.addSymbol(ml.SymbolOptions(
             geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-            iconImage: 'yo_azul', iconSize: 0.30));
+            iconImage: 'yo_azul', iconSize: 0.12));
       } catch (_) {}
+      _yoCirculo = null;
     } catch (_) {}
   }
 

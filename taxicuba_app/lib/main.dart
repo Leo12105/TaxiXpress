@@ -548,17 +548,16 @@ class _HomeState extends State<Home> {
           circleColor: '#1E88E5',
           circleOpacity: (1 - _pulso) * 0.35,
           circleStrokeWidth: 0));
-      _yoCirculo = await c.addCircle(ml.CircleOptions(
-          geometry: ml.LatLng(u.latitude, u.longitude),
-          circleRadius: 8, circleColor: '#1E88E5',
-          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
-      // Flecha de rumbo (brújula) sobre el punto.
+      // La flecha de rumbo (con su círculo azul propio dentro del PNG).
+      // No se pone círculo debajo para que no la tape (maplibre pinta los
+      // "circle" por encima de los "symbol").
       try {
         _yoFlecha = await c.addSymbol(ml.SymbolOptions(
             geometry: ml.LatLng(u.latitude, u.longitude),
-            iconImage: 'yo_azul', iconSize: 0.30,
+            iconImage: 'yo_azul', iconSize: 0.12,
             iconRotate: _rumbo >= 0 ? _rumbo : 0));
       } catch (_) {}
+      _yoCirculo = null;
     } catch (_) {}
   }
 
@@ -1601,14 +1600,8 @@ class _HomeState extends State<Home> {
             geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
             iconImage: 'veh_auto', iconSize: 0.8));
       }
-      if (_miUbicacion != null) {
-        try {
-          await c.addSymbol(ml.SymbolOptions(
-              geometry: ml.LatLng(_miUbicacion!.latitude, _miUbicacion!.longitude),
-              iconImage: 'yo_azul', iconSize: 0.42,
-              iconRotate: _rumbo >= 0 ? _rumbo : 0));
-        } catch (_) {}
-      }
+      // Mi ubicación: flecha azul con onda (igual que en la vista de búsqueda).
+      await _dibujarMiUbicacion(c);
       if (store.destino != null) {
         await c.addCircle(ml.CircleOptions(
             geometry: ml.LatLng(store.destino!.latitude, store.destino!.longitude),
