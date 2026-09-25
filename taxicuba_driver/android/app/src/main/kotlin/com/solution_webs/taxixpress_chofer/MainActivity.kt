@@ -38,16 +38,6 @@ class MainActivity : FlutterActivity() {
         override fun onProviderDisabled(p: String) {}
     }
 
-    /// Sube el cache de teselas del mapa (clave para conexiones lentas).
-    private fun configurarCacheMapa() {
-        try {
-            val cls = Class.forName("org.maplibre.android.offline.OfflineManager")
-            val inst = cls.getMethod("getInstance", android.content.Context::class.java).invoke(null, this)
-            val m = cls.getMethod("setMaximumAmbientCacheSize", Long::class.javaPrimitiveType, Class.forName("org.maplibre.android.offline.OfflineManager\$FileSourceCallback"))
-            m.invoke(inst, 250L * 1024 * 1024, null)
-        } catch (_: Throwable) {}
-    }
-
     override fun onResume() {
         super.onResume()
         enPrimerPlano = true
@@ -63,7 +53,6 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        configurarCacheMapa()
 
         // ---- Ubicación ----
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CANAL)

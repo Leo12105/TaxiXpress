@@ -817,13 +817,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   bool online = true; // conectado = listo para recibir viajes
   ml.MapLibreMapController? _mlCtrl;
   ml.MapLibreMapController? _mlCtrlViaje;
-  ml.MapLibreMapController? _miCtrl; // controlador que dibuja mi ubicación
   LatLng miPos = ApiChofer.provincia.centro;
-  double _pulso = 0;
-  Timer? timerPulso;
-  ml.Circle? _ondaCirculo;
-  ml.Symbol? _yoFlecha;
-  double _rumbo = -1;
   List<Viaje> solicitudes = [];
   Viaje? viajeActivo;
   String faseViaje = ''; // aceptado, llegado, encurso
@@ -894,49 +888,6 @@ class _PantallaChoferState extends State<PantallaChofer> {
     });
     // Si el chofer cerró la app con un viaje en marcha, lo retoma.
     _recuperarViajeActivo();
-    // Onda pulsante: solo actualiza el circulo (sin borrar el mapa).
-    timerPulso = Timer.periodic(const Duration(milliseconds: 50), (_) => _animarPulso());
-  }
-
-  void _animarPulso() {
-    final c = _miCtrl;
-    if (c == null) return;
-    _pulso += 0.025;
-    if (_pulso > 1) _pulso = 0;
-    try {
-      if (_ondaCirculo != null) {
-        c.updateCircle(_ondaCirculo!, ml.CircleOptions(
-            circleRadius: 10 + 26 * _pulso,
-            circleStrokeOpacity: (1 - _pulso) * 0.55));
-      }
-      if (_yoFlecha != null) {
-        c.updateSymbol(_yoFlecha!, ml.SymbolOptions(
-            geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-            iconRotate: _rumbo >= 0 ? _rumbo : 0));
-      }
-    } catch (_) {}
-  }
-
-  /// Dibuja mi posición: bola+flecha con onda (anillo) pulsante.
-  Future<void> _miPunto(ml.MapLibreMapController c) async {
-    _miCtrl = c;
-    try {
-      // Onda: anillo que se expande (sin relleno → no tapa la bola).
-      _ondaCirculo = await c.addCircle(ml.CircleOptions(
-          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-          circleRadius: 10 + 26 * _pulso,
-          circleColor: '#1E88E5',
-          circleOpacity: 0,
-          circleStrokeColor: '#1E88E5',
-          circleStrokeWidth: 3,
-          circleStrokeOpacity: (1 - _pulso) * 0.55));
-      // Bola + flecha (dentro del PNG), girando según el rumbo.
-      _yoFlecha = await c.addSymbol(ml.SymbolOptions(
-          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-          iconImage: 'yo_azul',
-          iconSize: 0.42,
-          iconRotate: _rumbo >= 0 ? _rumbo : 0));
-    } catch (_) {}
   }
 
   Future<void> _recuperarViajeActivo() async {
@@ -965,9 +916,9 @@ class _PantallaChoferState extends State<PantallaChofer> {
     try {
       final (p, h) = await Gps.posicionRapida();
       if (mounted) setState(() => miPos = p);
-      _rumbo = h;
       ApiChofer.enviarPos(p.latitude, p.longitude, heading: h >= 0 ? h : null);
-      // La bola/flecha se mueve sola con el timer de pulso (sin redibujar → sin parpadeo).
+      _redibujarBusqueda();
+      _redibujarViaje();
     } catch (_) {}
   }
 
@@ -996,7 +947,6 @@ class _PantallaChoferState extends State<PantallaChofer> {
     timerPos?.cancel();
     timerChequeo?.cancel();
     timerRuta?.cancel();
-    timerPulso?.cancel();
     super.dispose();
   }
 
@@ -1052,14 +1002,9 @@ class _PantallaChoferState extends State<PantallaChofer> {
     for (final id in ['moto', 'triciclo', 'auto', 'confort']) {
       try {
         final data = await rootBundle.load('assets/veh_$id.png');
-        await c.addImage('veh_$id', data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+        await c.addImage('veh_$id', data.buffer.asUint8List());
       } catch (_) {}
     }
-    // Mi ubicación (bola azul con flecha).
-    try {
-      final data = await rootBundle.load('assets/yo_azul.png');
-      await c.addImage('yo_azul', data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
-    } catch (_) {}
   }
 
   Future<void> _estiloListoBusqueda() async {
@@ -1075,9 +1020,12 @@ class _PantallaChoferState extends State<PantallaChofer> {
   Future<void> _redibujarBusqueda() async {
     final c = _mlCtrl;
     if (c == null) return;
-    try { await c.clearCircles(); _ondaCirculo=null; _yoFlecha=null; } catch (_) { return; }
+    try { await c.clearCircles(); } catch (_) { return; }
     try {
-      await _miPunto(c);
+      await c.addCircle(ml.CircleOptions(
+          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+          circleRadius: 10, circleColor: '#2E7D32',
+          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
       for (final s in solicitudes) {
         await c.addCircle(ml.CircleOptions(
             geometry: ml.LatLng(s.origen.latitude, s.origen.longitude),
@@ -1109,7 +1057,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   Future<void> _redibujarViaje() async {
     final c = _mlCtrlViaje;
     if (c == null) return;
-    try { await c.clearLines(); await c.clearCircles(); _ondaCirculo=null; _yoFlecha=null; } catch (_) { return; }
+    try { await c.clearLines(); await c.clearCircles(); } catch (_) { return; }
     final v = viajeActivo;
     try {
       if (ruta.length >= 2) {
@@ -1117,7 +1065,10 @@ class _PantallaChoferState extends State<PantallaChofer> {
             geometry: ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
             lineColor: '#1565C0', lineWidth: 4));
       }
-      await _miPunto(c);
+      await c.addCircle(ml.CircleOptions(
+          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+          circleRadius: 10, circleColor: '#2E7D32',
+          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
       if (v != null) {
         await c.addCircle(ml.CircleOptions(
             geometry: ml.LatLng(v.origen.latitude, v.origen.longitude),
@@ -1373,7 +1324,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
       Positioned.fill(
         child: ml.MapLibreMap(
           key: const ValueKey('mapa-viaje'),
-          styleString: 'https://taxixpress.solution-webs.com/mapas/estilo.json',
+          styleString: 'https://tiles.openfreemap.org/styles/liberty',
           initialCameraPosition: ml.CameraPosition(
             target: ml.LatLng(v.origen.latitude, v.origen.longitude), zoom: 14),
           cameraTargetBounds: ml.CameraTargetBounds(_cubaLatLngBounds),
@@ -1674,7 +1625,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
               Positioned.fill(
                 child: ml.MapLibreMap(
                   key: const ValueKey('mapa-busqueda'),
-                  styleString: 'https://taxixpress.solution-webs.com/mapas/estilo.json',
+                  styleString: 'https://tiles.openfreemap.org/styles/liberty',
                   initialCameraPosition: ml.CameraPosition(
                     target: ml.LatLng(miPos.latitude, miPos.longitude), zoom: 12),
                   cameraTargetBounds: ml.CameraTargetBounds(_cubaLatLngBounds),

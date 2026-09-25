@@ -59,17 +59,6 @@ class MainActivity : FlutterActivity() {
         } catch (_: Exception) {}
     }
 
-    /// Sube el cache de teselas del mapa (clave para conexiones lentas).
-    /// Se usa reflexion para no depender del classpath del plugin.
-    private fun configurarCacheMapa() {
-        try {
-            val cls = Class.forName("org.maplibre.android.offline.OfflineManager")
-            val inst = cls.getMethod("getInstance", android.content.Context::class.java).invoke(null, this)
-            val m = cls.getMethod("setMaximumAmbientCacheSize", Long::class.javaPrimitiveType, Class.forName("org.maplibre.android.offline.OfflineManager\$FileSourceCallback"))
-            m.invoke(inst, 250L * 1024 * 1024, null)
-        } catch (_: Throwable) {}
-    }
-
     override fun onResume() {
         super.onResume()
         // Al volver al frente, Android pudo haber degradado o quitado el permiso
@@ -81,7 +70,6 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        configurarCacheMapa()
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CANAL)
             .setMethodCallHandler { llamada, res ->
                 when (llamada.method) {

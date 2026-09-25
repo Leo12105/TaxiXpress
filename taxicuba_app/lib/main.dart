@@ -492,12 +492,8 @@ class _HomeState extends State<Home> {
   Timer? timerMiPos; // sigue tu ubicación en vivo
   bool _origenManual = false; // true si el usuario fijó el origen a mano
   LatLng? _ultimoGeo; // última posición usada para geocodificar la dirección
-  LatLng? _miUbicacion; // mi posición real
-  double _rumbo = -1; // rumbo (brújula)
-  double _pulso = 0; // 0..1 animación de la onda azul de mi ubicación
-  Timer? timerPulso;
-  ml.Circle? _ondaCirculo; // anillo de la onda
-  ml.Symbol? _yoFlecha; // bola+flecha (el PNG ya trae todo)
+  LatLng? _miUbicacion; // mi posición real (para la flecha azul)
+  double _rumbo = -1; // rumbo (brújula) para la flecha de mi ubicación
   List<Map<String, dynamic>> choferesCercanos = [];
 
   @override
@@ -509,50 +505,6 @@ class _HomeState extends State<Home> {
     cargarTarifas();
     timerDrivers = Timer.periodic(const Duration(seconds: 5), (_) => _cargarDrivers());
     timerMiPos = Timer.periodic(const Duration(seconds: 3), (_) => _seguirMiPosicion());
-    // Onda azul pulsante: solo actualiza el círculo (sin borrar el mapa).
-    timerPulso = Timer.periodic(const Duration(milliseconds: 50), (_) => _animarPulso());
-  }
-
-  /// Anima la onda azul sin redibujar el mapa (evita el parpadeo).
-  void _animarPulso() {
-    final c = _mlCtrl;
-    final u = _miUbicacion;
-    if (c == null || u == null) return;
-    _pulso += 0.025;
-    if (_pulso > 1) _pulso = 0;
-    if (_ondaCirculo != null) {
-      c.updateCircle(_ondaCirculo!, ml.CircleOptions(
-          circleRadius: 10 + 26 * _pulso,
-          circleStrokeOpacity: (1 - _pulso) * 0.55));
-    }
-    if (_yoFlecha != null) {
-      c.updateSymbol(_yoFlecha!, ml.SymbolOptions(
-          geometry: ml.LatLng(u.latitude, u.longitude),
-          iconRotate: _rumbo >= 0 ? _rumbo : 0));
-    }
-  }
-
-  /// Crea (una sola vez) el ícono de ubicación y su onda.
-  Future<void> _dibujarMiUbicacion(ml.MapLibreMapController c) async {
-    final u = _miUbicacion;
-    if (u == null) return;
-    try {
-      // Onda: ANILLO que se expande y desvanece (sin relleno → no tapa la bola).
-      _ondaCirculo = await c.addCircle(ml.CircleOptions(
-          geometry: ml.LatLng(u.latitude, u.longitude),
-          circleRadius: 10 + 26 * _pulso,
-          circleColor: '#1E88E5',
-          circleOpacity: 0,
-          circleStrokeColor: '#1E88E5',
-          circleStrokeWidth: 3,
-          circleStrokeOpacity: (1 - _pulso) * 0.55));
-      // La bola con la flecha (va dentro del PNG).
-      _yoFlecha = await c.addSymbol(ml.SymbolOptions(
-          geometry: ml.LatLng(u.latitude, u.longitude),
-          iconImage: 'yo_azul',
-          iconSize: 0.42,
-          iconRotate: _rumbo >= 0 ? _rumbo : 0));
-    } catch (_) {}
   }
 
   /// Refresca tu ubicación en el mapa (punto azul + flecha) sin tocar el mapa.
@@ -560,24 +512,21 @@ class _HomeState extends State<Home> {
     try {
       final (p, h) = await Gps.posicionRapida();
       if (!mounted) return;
-      final prev = _miUbicacion;
       _miUbicacion = p;
       _rumbo = h;
-      // Solo refresca el origen (y redibuja) si de verdad te moviste,
-      // así el mapa no parpadea cuando estás quieto.
-      bool cambio = prev == null;
+      // El origen sigue tu GPS solo si no lo fijaste a mano.
       if (!_origenManual) {
-        final o = store.origen;
-        if (o == null || _haversine(o, p) > 0.008) { store.origen = p; cambio = true; }
+        final prev = store.origen;
+        if (prev == null || _haversine(prev, p) > 0.008) store.origen = p;
       }
+      // Refresca la dirección mostrada al moverte lo suficiente.
       final g = _ultimoGeo;
       if (g == null || _haversine(g, p) > 0.25) {
         _ultimoGeo = p;
         final nombre = await Lugares.nombreDe(p);
         if (mounted && !_origenManual) store.origenTxt = nombre;
-        cambio = true;
       }
-      if (cambio) store.update();
+      store.update();
     } catch (_) {}
   }
 
@@ -609,7 +558,6 @@ class _HomeState extends State<Home> {
     timerDrivers?.cancel();
     timerChequeo?.cancel();
     timerMiPos?.cancel();
-    timerPulso?.cancel();
     super.dispose();
   }
 
@@ -1058,7 +1006,7 @@ class _HomeState extends State<Home> {
     final o = store.origen ?? Api.provincia.centro;
     return ml.MapLibreMap(
       key: const ValueKey('mapa-busqueda'),
-      styleString: 'https://taxixpress.solution-webs.com/mapas/estilo.json',
+      styleString: 'https://tiles.openfreemap.org/styles/liberty',
       initialCameraPosition: ml.CameraPosition(
         target: ml.LatLng(o.latitude, o.longitude), zoom: 13),
       cameraTargetBounds: ml.CameraTargetBounds(ml.LatLngBounds(
@@ -1098,8 +1046,6 @@ class _HomeState extends State<Home> {
       await c.clearLines();
       await c.clearCircles();
       await c.clearSymbols();
-      _ondaCirculo = null; // las referencias ya no valen tras limpiar
-      _yoFlecha = null;
     } catch (_) { return; }
     try {
       if (store.ruta.length >= 2) {
@@ -1107,8 +1053,15 @@ class _HomeState extends State<Home> {
             geometry: store.ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
             lineColor: '#1565C0', lineWidth: 4));
       }
-      // Mi ubicación: punto azul con onda pulsante.
-      await _dibujarMiUbicacion(c);
+      // Mi ubicación: punto azul con flecha (rumbo de la brújula).
+      if (_miUbicacion != null) {
+        try {
+          await c.addSymbol(ml.SymbolOptions(
+              geometry: ml.LatLng(_miUbicacion!.latitude, _miUbicacion!.longitude),
+              iconImage: 'yo_azul', iconSize: 0.42,
+              iconRotate: _rumbo >= 0 ? _rumbo : 0));
+        } catch (_) {}
+      }
       // Si fijaste el origen a mano, se marca aparte (verde).
       if (_origenManual && store.origen != null) {
         await c.addCircle(ml.CircleOptions(
@@ -1481,7 +1434,7 @@ class _HomeState extends State<Home> {
     return Stack(children: [
       Positioned.fill(child: ml.MapLibreMap(
         key: const ValueKey('mapa-ajuste'),
-        styleString: 'https://taxixpress.solution-webs.com/mapas/estilo.json',
+        styleString: 'https://tiles.openfreemap.org/styles/liberty',
         initialCameraPosition: ml.CameraPosition(
           target: ml.LatLng((store.origen ?? Api.provincia.centro).latitude,
                             (store.origen ?? Api.provincia.centro).longitude),
@@ -1553,7 +1506,7 @@ class _HomeState extends State<Home> {
       Positioned.fill(
         child: ml.MapLibreMap(
           key: const ValueKey('mapa-vivo'),
-          styleString: 'https://taxixpress.solution-webs.com/mapas/estilo.json',
+          styleString: 'https://tiles.openfreemap.org/styles/liberty',
           initialCameraPosition: ml.CameraPosition(
             target: ml.LatLng(target.latitude, target.longitude), zoom: 14),
           cameraTargetBounds: ml.CameraTargetBounds(ml.LatLngBounds(
@@ -1596,8 +1549,14 @@ class _HomeState extends State<Home> {
             geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
             iconImage: 'veh_auto', iconSize: 0.8));
       }
-      // Mi ubicación: flecha azul con onda (igual que en la vista de búsqueda).
-      await _dibujarMiUbicacion(c);
+      if (_miUbicacion != null) {
+        try {
+          await c.addSymbol(ml.SymbolOptions(
+              geometry: ml.LatLng(_miUbicacion!.latitude, _miUbicacion!.longitude),
+              iconImage: 'yo_azul', iconSize: 0.42,
+              iconRotate: _rumbo >= 0 ? _rumbo : 0));
+        } catch (_) {}
+      }
       if (store.destino != null) {
         await c.addCircle(ml.CircleOptions(
             geometry: ml.LatLng(store.destino!.latitude, store.destino!.longitude),

@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#070b1f"/>
+      <stop offset="0.35" stop-color="#241c4a"/>
+      <stop offset="0.62" stop-color="#7a3a68"/>
+      <stop offset="0.80" stop-color="#d9664f"/>
+      <stop offset="0.92" stop-color="#f2a35c"/>
+      <stop offset="1" stop-color="#ffcf8a"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#fff2c8" stop-opacity="0.95"/>
+      <stop offset="0.45" stop-color="#ffb46b" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ff8a4c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE082"/>
+      <stop offset="1" stop-color="#FFC107"/>
+    </linearGradient>
+    <linearGradient id="street" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1020"/>
+      <stop offset="1" stop-color="#05070f"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#fff4d6" stop-opacity="0.9"/>
+      <stop offset="0.5" stop-color="#ffc46b" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ffc46b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffcf8a" stop-opacity="0.9"/>
+      <stop offset="0.5" stop-color="#ffcf8a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="win" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3560"/>
+      <stop offset="1" stop-color="#0e1430"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Cielo -->
+  <rect width="1080" height="1350" fill="url(#sky)"/>
+
+  <!-- Sol/glow -->
+  <circle cx="600" cy="830" r="360" fill="url(#sun)"/>
+  <circle cx="600" cy="835" r="150" fill="#ffd9a0" opacity="0.85"/>
+  <circle cx="600" cy="835" r="120" fill="#fff1cf" opacity="0.9"/>
+
+  <!-- Estrellas sutiles -->
+  <g fill="#ffffff" opacity="0.5">
+    <circle cx="120" cy="120" r="1.6"/><circle cx="220" cy="70" r="1.2"/><circle cx="340" cy="150" r="1.4"/>
+    <circle cx="470" cy="80" r="1.2"/><circle cx="760" cy="110" r="1.6"/><circle cx="880" cy="60" r="1.2"/>
+    <circle cx="960" cy="180" r="1.4"/><circle cx="640" cy="200" r="1.1"/><circle cx="180" cy="260" r="1.2"/>
+  </g>
+
+  <!-- Palmas (silueta) -->
+  <g fill="#0a0e1e">
+    <g transform="translate(120 900) scale(1.05)">
+      <rect x="-6" y="-300" width="12" height="300" rx="6"/>
+      <path d="M0 -300 C-70 -330 -120 -300 -150 -250 C-100 -285 -50 -285 0 -295 Z"/>
+      <path d="M0 -300 C70 -330 120 -300 150 -250 C100 -285 50 -285 0 -295 Z"/>
+      <path d="M0 -295 C-40 -360 -10 -420 40 -450 C10 -400 30 -350 0 -300 Z"/>
+      <path d="M0 -295 C40 -360 10 -420 -40 -450 C-10 -400 -30 -350 0 -300 Z"/>
+      <path d="M0 -290 C-90 -300 -150 -270 -170 -230 C-120 -255 -60 -265 0 -280 Z"/>
+      <path d="M0 -290 C90 -300 150 -270 170 -230 C120 -255 60 -265 0 -280 Z"/>
+    </g>
+    <g transform="translate(965 915) scale(0.9)">
+      <rect x="-6" y="-280" width="12" height="280" rx="6"/>
+      <path d="M0 -280 C-70 -310 -120 -280 -150 -230 C-100 -265 -50 -265 0 -275 Z"/>
+      <path d="M0 -280 C70 -310 120 -280 150 -230 C100 -265 50 -265 0 -275 Z"/>
+      <path d="M0 -275 C-40 -340 -10 -400 40 -430 C10 -380 30 -330 0 -280 Z"/>
+      <path d="M0 -275 C40 -340 10 -400 -40 -430 C-10 -380 -30 -330 0 -280 Z"/>
+    </g>
+  </g>
+
+  <!-- CAPITOLIO (silueta con luz cálida lateral) -->
+  <g>
+    <!-- alas laterales -->
+    <rect x="286" y="768" width="86" height="128" fill="#0a0e1e"/>
+    <rect x="708" y="768" width="86" height="128" fill="#0a0e1e"/>
+    <g fill="#12172b">
+      <rect x="300" y="782" width="6" height="100"/><rect x="318" y="782" width="6" height="100"/>
+      <rect x="336" y="782" width="6" height="100"/><rect x="354" y="782" width="6" height="100"/>
+      <rect x="720" y="782" width="6" height="100"/><rect x="738" y="782" width="6" height="100"/>
+      <rect x="756" y="782" width="6" height="100"/><rect x="774" y="782" width="6" height="100"/>
+    </g>
+    <!-- base / escalinata -->
+    <rect x="368" y="884" width="344" height="14" fill="#0a0e1e"/>
+    <rect x="344" y="898" width="392" height="14" fill="#0b0f20"/>
+    <rect x="320" y="912" width="440" height="16" fill="#0c1122"/>
+    <rect x="300" y="928" width="480" height="16" fill="#0d1224"/>
+    <!-- cuerpo central -->
+    <rect x="382" y="702" width="316" height="182" fill="#0a0e1e"/>
+    <rect x="382" y="702" width="316" height="12" fill="#141a30"/>
+    <g fill="#131933">
+      <rect x="398" y="722" width="9" height="150"/>
+      <rect x="430" y="722" width="9" height="150"/>
+      <rect x="462" y="722" width="9" height="150"/>
+      <rect x="494" y="722" width="9" height="150"/>
+      <rect x="526" y="722" width="9" height="150"/>
+      <rect x="558" y="722" width="9" height="150"/>
+      <rect x="590" y="722" width="9" height="150"/>
+      <rect x="622" y="722" width="9" height="150"/>
+      <rect x="654" y="722" width="9" height="150"/>
+      <rect x="673" y="722" width="9" height="150"/>
+    </g>
+    <!-- tambor -->
+    <rect x="474" y="588" width="132" height="116" fill="#0a0e1e"/>
+    <g fill="#131933">
+      <rect x="486" y="604" width="7" height="86"/><rect x="510" y="604" width="7" height="86"/>
+      <rect x="534" y="604" width="7" height="86"/><rect x="558" y="604" width="7" height="86"/>
+      <rect x="582" y="604" width="7" height="86"/>
+    </g>
+    <!-- cúpula -->
+    <path d="M474 588 C474 512 508 462 540 462 C572 462 606 512 606 588 Z" fill="#0b1020"/>
+    <path d="M474 588 C474 512 508 462 540 462 L540 588 Z" fill="#121833"/>
+    <!-- linterna -->
+    <rect x="522" y="436" width="36" height="30" fill="#0a0e1e"/>
+    <path d="M522 436 C522 414 532 402 540 402 C548 402 558 414 558 436 Z" fill="#0c1122"/>
+    <rect x="537" y="380" width="6" height="24" fill="#0a0e1e"/>
+    <circle cx="540" cy="374" r="7" fill="url(#gold)"/>
+    <!-- luz cálida del sol en el borde izquierdo -->
+    <rect x="382" y="702" width="6" height="182" fill="url(#rim)" opacity="0.7"/>
+    <rect x="474" y="588" width="5" height="116" fill="url(#rim)" opacity="0.6"/>
+    <path d="M474 588 C474 512 508 462 540 462 L540 500 C512 502 482 532 480 588 Z" fill="url(#rim)" opacity="0.5"/>
+  </g>
+
+  <!-- Calle -->
+  <rect x="0" y="944" width="1080" height="406" fill="url(#street)"/>
+  <g opacity="0.5">
+    <rect x="0" y="944" width="1080" height="3" fill="#ffb86b" opacity="0.4"/>
+    <rect x="470" y="960" width="140" height="10" rx="5" fill="#ffd9a0" opacity="0.12"/>
+    <rect x="500" y="1005" width="80" height="8" rx="4" fill="#ffd9a0" opacity="0.09"/>
+  </g>
+
+  <!-- TAXI moderno (silueta con acentos) -->
+  <g>
+    <!-- sombra -->
+    <ellipse cx="560" cy="1235" rx="330" ry="26" fill="#000000" opacity="0.5"/>
+    <!-- luz de faros -->
+    <circle cx="872" cy="1180" r="120" fill="url(#glow)" opacity="0.7"/>
+    <!-- carrocería -->
+    <path d="M250 1210
+             C250 1178 268 1160 300 1152
+             L470 1120
+             C520 1092 570 1078 636 1078
+             C700 1078 748 1094 792 1128
+             L846 1150
+             C872 1160 884 1176 884 1200
+             L884 1212
+             C884 1222 876 1228 864 1228
+             L270 1228
+             C256 1228 250 1222 250 1210 Z"
+          fill="#12172b"/>
+    <!-- techo/cabina vidrio -->
+    <path d="M500 1120 C540 1098 584 1088 632 1088 C684 1088 726 1100 764 1128 L560 1128 Z" fill="url(#win)"/>
+    <!-- línea dorada -->
+    <path d="M258 1188 L878 1168" stroke="url(#gold)" stroke-width="5" stroke-linecap="round" opacity="0.9"/>
+    <!-- ruedas -->
+    <g>
+      <circle cx="368" cy="1228" r="46" fill="#05070f"/>
+      <circle cx="368" cy="1228" r="44" fill="none" stroke="#1c2440" stroke-width="4"/>
+      <circle cx="368" cy="1228" r="20" fill="#232c4d"/>
+      <circle cx="368" cy="1228" r="8" fill="#8a93ad"/>
+      <circle cx="748" cy="1228" r="46" fill="#05070f"/>
+      <circle cx="748" cy="1228" r="44" fill="none" stroke="#1c2440" stroke-width="4"/>
+      <circle cx="748" cy="1228" r="20" fill="#232c4d"/>
+      <circle cx="748" cy="1228" r="8" fill="#8a93ad"/>
+    </g>
+    <!-- faro delantero -->
+    <rect x="856" y="1168" width="26" height="14" rx="6" fill="#fff2c8"/>
+    <!-- piloto trasero -->
+    <rect x="252" y="1170" width="18" height="12" rx="5" fill="#e53935"/>
+    <!-- letrero TAXI en el techo -->
+    <rect x="586" y="1062" width="86" height="22" rx="6" fill="url(#gold)"/>
+  </g>
+
+  <!-- Tipografía -->
+  <g font-family="Inter, 'DejaVu Sans', Arial, sans-serif" text-anchor="middle">
+    <text x="540" y="180" font-size="104" font-weight="800" fill="url(#gold)" letter-spacing="1">TaxiXpress</text>
+    <text x="540" y="244" font-size="30" font-weight="700" fill="#ffd9a8" letter-spacing="10">LA HABANA · CUBA</text>
+
+    <!-- pastilla de contacto -->
+    <rect x="250" y="1256" width="580" height="74" rx="37" fill="#0a0e1e" opacity="0.85" stroke="#FFC107" stroke-width="2"/>
+    <text x="540" y="1304" font-size="34" font-weight="700" fill="#ffe082">WhatsApp +53 55077594</text>
+  </g>
+</svg>

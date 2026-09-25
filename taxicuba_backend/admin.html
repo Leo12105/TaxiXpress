@@ -207,8 +207,6 @@
         <button class="btn btn-ghost" onclick="cargar()">↻ Actualizar</button>
         <button class="btn btn-ghost" onclick="descargarAdmin()">📱 App admin</button>
         <button class="btn btn-ghost" onclick="descargarOperadores()">📱 App operadores</button>
-        <button class="btn btn-ghost" onclick="descargarPruebaCliente()">🧪 Cliente (prueba mapa)</button>
-        <button class="btn btn-ghost" onclick="descargarPruebaChofer()">🧪 Chofer (prueba mapa)</button>
         <button class="btn btn-ghost" onclick="salir()">⎋ Salir</button>
       </div>
     </aside>
@@ -699,12 +697,6 @@
   }
   function descargarOperadores(){
     window.open('operadores/apk', '_blank');
-  }
-  function descargarPruebaCliente(){
-    window.open('/descargas/cliente-prueba-mapa.apk', '_blank');
-  }
-  function descargarPruebaChofer(){
-    window.open('/descargas/chofer-prueba-mapa.apk', '_blank');
   }
 
   async function aprobar(id){    await fetch('admin/aprobar',{method:'POST',headers:headers(),body:JSON.stringify({driverId:id})});

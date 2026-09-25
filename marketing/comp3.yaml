@@ -1,0 +1,216 @@
+- generic [ref=f29e12]:
+  - generic [ref=f29e252]:
+    - generic [ref=f29e255]:
+      - heading "Crear publicación" [level=1] [ref=f29e256]
+      - generic:
+        - toolbar
+    - generic [ref=f29e259]:
+      - generic [ref=f29e261]:
+        - generic [ref=f29e262]:
+          - generic [ref=f29e264]:
+            - generic [ref=f29e266]:
+              - generic [ref=f29e267]:
+                - heading "¿Quieres crear una publicación de anuncio?" [level=4] [ref=f29e277]
+                - button "Cerrar" [ref=f29e278] [cursor=pointer]
+              - generic [ref=f29e287]: Las publicaciones de anuncio solo se pueden crear en Facebook. Una vez que selecciones la página de Facebook en la sección "Publicar en", aparecerá un control que permite convertir esto en una publicación de anuncio.
+            - button "Ver más" [ref=f29e292] [cursor=pointer]
+          - generic [ref=f29e295]:
+            - heading "Publicar en" [level=3] [ref=f29e299]
+            - generic [ref=f29e303]:
+              - generic [ref=f29e304]: Publicar en
+              - combobox "Publicar en TaxiXpress Cuba" [ref=f29e314] [cursor=pointer]:
+                - generic [ref=f29e319]:
+                  - img "Facebook" [ref=f29e327]
+                  - generic [ref=f29e328]: TaxiXpress Cuba
+          - generic [ref=f29e335]:
+            - generic [ref=f29e338]:
+              - heading "Contenido multimedia" [level=3] [ref=f29e339]
+              - generic [ref=f29e340]: Comparte fotos y vídeos.
+            - generic [ref=f29e343]:
+              - list [ref=f29e688]:
+                - listitem [ref=f29e689]:
+                  - listitem [ref=f29e691]:
+                    - generic [ref=f29e692]:
+                      - generic [ref=f29e693]: 1254 x 1254
+                      - generic [ref=f29e700]:
+                        - generic [ref=f29e702]:
+                          - button "Editar foto" [ref=f29e704] [cursor=pointer]
+                          - button "Editar" [ref=f29e713] [cursor=pointer]
+                        - button "Suprimir foto" [ref=f29e720] [cursor=pointer]
+              - button "Añadir foto o vídeo" [ref=f29e347] [cursor=pointer]
+          - generic [ref=f29e358]:
+            - heading "Detalles de la publicación" [level=3] [ref=f29e362]
+            - generic [ref=f29e365]:
+              - generic [ref=f29e367]:
+                - switch "Convertir en publicación de anuncio" [ref=f29e369] [cursor=pointer]
+                - generic [ref=f29e373]: Convertir en publicación de anuncio
+              - generic [ref=f29e378]:
+                - heading "Texto" [level=4] [ref=f29e381]
+                - generic [ref=f29e390]:
+                  - combobox "Escribe el texto que quieras incluir en el cuadro de diálogo." [ref=f29e394]
+                  - generic [ref=f29e411]:
+                    - button "Haz clic para abrir el menú de hashtag." [ref=f29e412] [cursor=pointer]
+                    - button "Elegir emoji" [ref=f29e417] [cursor=pointer]
+              - generic [ref=f29e425]:
+                - button "Sentimiento/actividad" [ref=f29e428]
+                - button "Ubicación" [ref=f29e437]
+                - button "Recibir mensajes" [ref=f29e444]
+                - button "Recibir mensajes de WhatsApp" [ref=f29e453]
+                - button "Test A/B" [disabled] [ref=f29e461]
+                - button "Vista previa del enlace" [disabled] [ref=f29e467]
+              - generic [ref=f29e742]:
+                - generic [ref=f29e744]:
+                  - generic [ref=f29e745]: Puedes añadir el botón Enviar mensaje de WhatsApp a tu publicación de Facebook para que la gente pueda ponerse en contacto contigo con mayor facilidad.
+                  - link "Botón Añadir" [ref=f29e748] [cursor=pointer]:
+                    - /url: "#"
+                - button "Cerrar" [ref=f29e750] [cursor=pointer]
+          - generic [ref=f29e479]:
+            - heading "Programar" [level=3] [ref=f29e480]
+            - generic [ref=f29e482]:
+              - generic [ref=f29e483]: Definir fecha y hora
+              - switch "Definir fecha y hora" [ref=f29e487] [cursor=pointer]
+          - generic [ref=f29e496]:
+            - heading "Compartir en" [level=3] [ref=f29e499]
+            - generic [ref=f29e504]:
+              - switch "Compartir en una historia de Facebook" [checked] [ref=f29e508] [cursor=pointer]
+              - img "Facebook" [ref=f29e515]
+              - generic [ref=f29e516]:
+                - generic [ref=f29e517]: TaxiXpress Cuba
+                - generic [ref=f29e518]: Historia de Facebook ・ Público
+          - generic [ref=f29e521]:
+            - generic [ref=f29e524]:
+              - heading "Configuración de privacidad" [level=3] [ref=f29e525]
+              - generic [ref=f29e526]: Cambia la configuración de privacidad para controlar quién puede ver tu publicación en el feed, en Watch, en los resultados de búsqueda y en tu perfil.
+            - grid [ref=f29e532]:
+              - row [ref=f29e533]:
+                - gridcell "Pública Todo el mundo, dentro y fuera de Facebook, podrá ver tu publicación." [ref=f29e534] [cursor=pointer]:
+                  - generic [ref=f29e538]:
+                    - radio "Pública Todo el mundo, dentro y fuera de Facebook, podrá ver tu publicación." [checked] [ref=f29e542]
+                    - generic [ref=f29e547]:
+                      - generic [ref=f29e548]: Pública
+                      - generic [ref=f29e549]: Todo el mundo, dentro y fuera de Facebook, podrá ver tu publicación.
+              - row [ref=f29e550]:
+                - gridcell "Restringida Elige a personas específicas en Facebook para que puedan ver tu publicación." [ref=f29e551] [cursor=pointer]:
+                  - generic [ref=f29e555]:
+                    - radio "Restringida Elige a personas específicas en Facebook para que puedan ver tu publicación." [ref=f29e559]
+                    - generic [ref=f29e562]:
+                      - generic [ref=f29e563]: Restringida
+                      - generic [ref=f29e564]: Elige a personas específicas en Facebook para que puedan ver tu publicación.
+        - generic [ref=f29e573]:
+          - generic [ref=f29e577]:
+            - switch "Promocionar" [ref=f29e579] [cursor=pointer]
+            - generic [ref=f29e583]: Promocionar
+          - generic [ref=f29e587]:
+            - generic [ref=f29e588]:
+              - button "Cancelar" [ref=f29e589] [cursor=pointer]
+              - button "Finalizar más tarde" [ref=f29e594] [cursor=pointer]
+            - button "Publicar" [ref=f29e599] [cursor=pointer]
+      - generic [ref=f29e608]:
+        - generic [ref=f29e609]:
+          - heading "Vista previa del feed de Facebook" [level=3] [ref=f29e612]
+          - group [ref=f29e614]:
+            - button [pressed] [ref=f29e615] [cursor=pointer]
+            - button [ref=f29e623] [cursor=pointer]
+        - generic [ref=f29e764]:
+          - article [ref=f29e765]:
+            - generic [ref=f29e766]:
+              - generic:
+                - generic:
+                  - generic:
+                    - generic:
+                      - generic:
+                        - generic:
+                          - generic:
+                            - generic:
+                              - generic:
+                                - generic:
+                                  - heading "TaxiXpress Cuba" [level=2]
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: Hace un momento
+                                    - generic: ·
+                        - generic:
+                          - generic:
+                            - generic: Me gusta
+                            - generic: Comentar
+                            - generic: Compartir
+          - article [aria-hidden] [ref=f29e767]
+  - generic [ref=f29e95]:
+    - generic [ref=f29e97]:
+      - button "Meta Business Suite" [ref=f29e98] [cursor=pointer]
+      - button "Pressable" [ref=f29e109] [cursor=pointer]:
+        - img "Facebook" [ref=f29e114]
+    - navigation "Enlaces" [ref=f29e119]:
+      - list [ref=f29e121]:
+        - generic [ref=f29e122]:
+          - listitem [ref=f29e126]:
+            - generic [ref=f29e128]:
+              - link "Inicio" [ref=f29e129] [cursor=pointer]:
+                - /url: https://business.facebook.com/latest/home?business_id=1277464715454535&asset_id=1241066299094377
+              - generic: Inicio
+          - listitem [ref=f29e134]:
+            - generic [ref=f29e136]:
+              - link "Notificaciones" [ref=f29e137] [cursor=pointer]
+              - generic: Notificaciones
+          - listitem [ref=f29e680]:
+            - generic [ref=f29e682]:
+              - link "Administrador de anuncios" [ref=f29e683] [cursor=pointer]
+              - generic: Administrador de anuncios
+          - listitem [ref=f29e142]:
+            - generic [ref=f29e144]:
+              - link "Bandeja de entrada" [ref=f29e145] [cursor=pointer]:
+                - /url: https://business.facebook.com/latest/inbox?business_id=1277464715454535&asset_id=1241066299094377
+              - generic: Bandeja de entrada
+          - listitem [ref=f29e151]:
+            - generic [ref=f29e153]:
+              - link "Contenido" [ref=f29e154] [cursor=pointer]:
+                - /url: https://business.facebook.com/latest/posts?business_id=1277464715454535&asset_id=1241066299094377
+              - generic: Contenido
+          - listitem [ref=f29e159]:
+            - generic [ref=f29e161]:
+              - link "Marketing para creadores" [ref=f29e162] [cursor=pointer]:
+                - /url: https://business.facebook.com/latest/partnership_ads_hub?business_id=1277464715454535&asset_id=1241066299094377
+              - generic: Marketing para creadores
+          - listitem [ref=f29e167]:
+            - generic [ref=f29e169]:
+              - link "Planificador" [ref=f29e170] [cursor=pointer]:
+                - /url: https://business.facebook.com/latest/content_calendar?business_id=1277464715454535&asset_id=1241066299094377
+              - generic: Planificador
+          - listitem [ref=f29e176]:
+            - generic [ref=f29e178]:
+              - link "Anuncios" [ref=f29e179] [cursor=pointer]:
+                - /url: https://business.facebook.com/latest/ad_center/ads_summary?business_id=1277464715454535&asset_id=1241066299094377
+              - generic: Anuncios
+          - listitem [ref=f29e185]:
+            - generic [ref=f29e187]:
+              - link "Insights" [ref=f29e188] [cursor=pointer]:
+                - /url: https://business.facebook.com/latest/insights?business_id=1277464715454535&asset_id=1241066299094377
+              - generic: Insights
+          - listitem [ref=f29e193]:
+            - generic [ref=f29e195]:
+              - link "Monetización" [ref=f29e196] [cursor=pointer]:
+                - /url: https://business.facebook.com/latest/monetization?business_id=1277464715454535&asset_id=1241066299094377
+              - generic: Monetización
+          - listitem [ref=f29e201]:
+            - generic [ref=f29e203]:
+              - link "Más herramientas" [ref=f29e204] [cursor=pointer]
+              - generic: Más herramientas
+          - button "Editar navegación de barra lateral" [ref=f29e208] [cursor=pointer]:
+            - generic [ref=f29e209]: Editar
+    - generic [ref=f29e215]:
+      - listitem [ref=f29e218]:
+        - generic [ref=f29e220]:
+          - link "Buscar" [ref=f29e221] [cursor=pointer]
+          - generic: Buscar
+      - navigation "Enlaces" [ref=f29e223]:
+        - list [ref=f29e225]:
+          - listitem [ref=f29e229]:
+            - generic [ref=f29e231]:
+              - link "Configuración" [ref=f29e232] [cursor=pointer]:
+                - /url: https://business.facebook.com/latest/settings/business_users?business_id=1277464715454535&asset_id=1241066299094377
+              - generic: Configuración
+      - listitem [ref=f29e240]:
+        - generic [ref=f29e242]:
+          - link "Ayuda" [ref=f29e243] [cursor=pointer]
+          - generic: Ayuda
