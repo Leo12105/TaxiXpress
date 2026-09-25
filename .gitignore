@@ -37,3 +37,4 @@ taxicuba_backend/.dockerignore
 
 # Informe de auditoría (contiene detalles sensibles, no versionar)
 AUDITORIA-SEGURIDAD.md
+marketing/
