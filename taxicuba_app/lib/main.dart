@@ -496,9 +496,8 @@ class _HomeState extends State<Home> {
   double _rumbo = -1; // rumbo (brújula)
   double _pulso = 0; // 0..1 animación de la onda azul de mi ubicación
   Timer? timerPulso;
-  ml.Circle? _ondaCirculo; // círculo de la onda (se actualiza, no se redibuja)
-  ml.Circle? _yoCirculo; // punto azul central
-  ml.Symbol? _yoFlecha; // flecha de rumbo sobre el punto
+  ml.Circle? _ondaCirculo; // anillo de la onda
+  ml.Symbol? _yoFlecha; // bola+flecha (el PNG ya trae todo)
   List<Map<String, dynamic>> choferesCercanos = [];
 
   @override
@@ -517,18 +516,14 @@ class _HomeState extends State<Home> {
   /// Anima la onda azul sin redibujar el mapa (evita el parpadeo).
   void _animarPulso() {
     final c = _mlCtrl;
-    if (c == null) return;
-    _pulso += 0.03;
-    if (_pulso > 1) _pulso = 0;
     final u = _miUbicacion;
-    if (u == null) return;
-    final radio = 6 + 30 * _pulso; // onda pequeña (6 a 36 m)
-    final opacidad = (1 - _pulso) * 0.35;
+    if (c == null || u == null) return;
+    _pulso += 0.025;
+    if (_pulso > 1) _pulso = 0;
     if (_ondaCirculo != null) {
-      c.updateCircle(_ondaCirculo!, ml.CircleOptions(circleRadius: radio, circleOpacity: opacidad));
-    }
-    if (_yoCirculo != null) {
-      c.updateCircle(_yoCirculo!, ml.CircleOptions(geometry: ml.LatLng(u.latitude, u.longitude)));
+      c.updateCircle(_ondaCirculo!, ml.CircleOptions(
+          circleRadius: 10 + 26 * _pulso,
+          circleStrokeOpacity: (1 - _pulso) * 0.55));
     }
     if (_yoFlecha != null) {
       c.updateSymbol(_yoFlecha!, ml.SymbolOptions(
@@ -537,29 +532,26 @@ class _HomeState extends State<Home> {
     }
   }
 
-  /// Crea (una sola vez) el punto azul y su onda.
+  /// Crea (una sola vez) el ícono de ubicación y su onda.
   Future<void> _dibujarMiUbicacion(ml.MapLibreMapController c) async {
     final u = _miUbicacion;
     if (u == null) return;
     try {
+      // Onda: ANILLO que se expande y desvanece (sin relleno → no tapa la bola).
       _ondaCirculo = await c.addCircle(ml.CircleOptions(
           geometry: ml.LatLng(u.latitude, u.longitude),
-          circleRadius: 6 + 30 * _pulso,
+          circleRadius: 10 + 26 * _pulso,
           circleColor: '#1E88E5',
-          circleOpacity: (1 - _pulso) * 0.35,
-          circleStrokeWidth: 0));
-      // Punto azul grande de base.
-      _yoCirculo = await c.addCircle(ml.CircleOptions(
+          circleOpacity: 0,
+          circleStrokeColor: '#1E88E5',
+          circleStrokeWidth: 3,
+          circleStrokeOpacity: (1 - _pulso) * 0.55));
+      // La bola con la flecha (va dentro del PNG).
+      _yoFlecha = await c.addSymbol(ml.SymbolOptions(
           geometry: ml.LatLng(u.latitude, u.longitude),
-          circleRadius: 13, circleColor: '#1E88E5',
-          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 4));
-      // Flecha de rumbo (brújula) sobre el punto, bien visible.
-      try {
-        _yoFlecha = await c.addSymbol(ml.SymbolOptions(
-            geometry: ml.LatLng(u.latitude, u.longitude),
-            iconImage: 'yo_azul', iconSize: 0.5,
-            iconRotate: _rumbo >= 0 ? _rumbo : 0));
-      } catch (_) {}
+          iconImage: 'yo_azul',
+          iconSize: 0.42,
+          iconRotate: _rumbo >= 0 ? _rumbo : 0));
     } catch (_) {}
   }
 
@@ -568,21 +560,24 @@ class _HomeState extends State<Home> {
     try {
       final (p, h) = await Gps.posicionRapida();
       if (!mounted) return;
+      final prev = _miUbicacion;
       _miUbicacion = p;
       _rumbo = h;
-      // El origen sigue tu GPS solo si no lo fijaste a mano.
+      // Solo refresca el origen (y redibuja) si de verdad te moviste,
+      // así el mapa no parpadea cuando estás quieto.
+      bool cambio = prev == null;
       if (!_origenManual) {
-        final prev = store.origen;
-        if (prev == null || _haversine(prev, p) > 0.008) store.origen = p;
+        final o = store.origen;
+        if (o == null || _haversine(o, p) > 0.008) { store.origen = p; cambio = true; }
       }
-      // Refresca la dirección mostrada al moverte lo suficiente.
       final g = _ultimoGeo;
       if (g == null || _haversine(g, p) > 0.25) {
         _ultimoGeo = p;
         final nombre = await Lugares.nombreDe(p);
         if (mounted && !_origenManual) store.origenTxt = nombre;
+        cambio = true;
       }
-      store.update();
+      if (cambio) store.update();
     } catch (_) {}
   }
 
@@ -1104,7 +1099,6 @@ class _HomeState extends State<Home> {
       await c.clearCircles();
       await c.clearSymbols();
       _ondaCirculo = null; // las referencias ya no valen tras limpiar
-      _yoCirculo = null;
       _yoFlecha = null;
     } catch (_) { return; }
     try {

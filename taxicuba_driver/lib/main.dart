@@ -821,8 +821,8 @@ class _PantallaChoferState extends State<PantallaChofer> {
   double _pulso = 0;
   Timer? timerPulso;
   ml.Circle? _ondaCirculo;
-  ml.Circle? _yoCirculo;
   ml.Symbol? _yoFlecha;
+  double _rumbo = -1;
   List<Viaje> solicitudes = [];
   Viaje? viajeActivo;
   String faseViaje = ''; // aceptado, llegado, encurso
@@ -904,36 +904,34 @@ class _PantallaChoferState extends State<PantallaChofer> {
     if (_pulso > 1) _pulso = 0;
     if (_ondaCirculo != null) {
       c.updateCircle(_ondaCirculo!, ml.CircleOptions(
-          circleRadius: 6 + 30 * _pulso, circleOpacity: (1 - _pulso) * 0.35));
-    }
-    if (_yoCirculo != null) {
-      c.updateCircle(_yoCirculo!, ml.CircleOptions(geometry: ml.LatLng(miPos.latitude, miPos.longitude)));
+          circleRadius: 10 + 26 * _pulso,
+          circleStrokeOpacity: (1 - _pulso) * 0.55));
     }
     if (_yoFlecha != null) {
-      c.updateSymbol(_yoFlecha!, ml.SymbolOptions(geometry: ml.LatLng(miPos.latitude, miPos.longitude)));
+      c.updateSymbol(_yoFlecha!, ml.SymbolOptions(
+          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+          iconRotate: _rumbo >= 0 ? _rumbo : 0));
     }
   }
 
-  /// Dibuja mi posición: punto azul con onda pulsante.
+  /// Dibuja mi posición: bola+flecha con onda (anillo) pulsante.
   Future<void> _miPunto(ml.MapLibreMapController c) async {
     try {
+      // Onda: anillo que se expande (sin relleno → no tapa la bola).
       _ondaCirculo = await c.addCircle(ml.CircleOptions(
           geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-          circleRadius: 6 + 30 * _pulso,
+          circleRadius: 10 + 26 * _pulso,
           circleColor: '#1E88E5',
-          circleOpacity: (1 - _pulso) * 0.35,
-          circleStrokeWidth: 0));
-      // Punto azul grande de base.
-      _yoCirculo = await c.addCircle(ml.CircleOptions(
+          circleOpacity: 0,
+          circleStrokeColor: '#1E88E5',
+          circleStrokeWidth: 3,
+          circleStrokeOpacity: (1 - _pulso) * 0.55));
+      // Bola + flecha (dentro del PNG), girando según el rumbo.
+      _yoFlecha = await c.addSymbol(ml.SymbolOptions(
           geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-          circleRadius: 13, circleColor: '#1E88E5',
-          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 4));
-      // Flecha de rumbo bien visible.
-      try {
-        _yoFlecha = await c.addSymbol(ml.SymbolOptions(
-            geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-            iconImage: 'yo_azul', iconSize: 0.5));
-      } catch (_) {}
+          iconImage: 'yo_azul',
+          iconSize: 0.42,
+          iconRotate: _rumbo >= 0 ? _rumbo : 0));
     } catch (_) {}
   }
 
@@ -963,9 +961,9 @@ class _PantallaChoferState extends State<PantallaChofer> {
     try {
       final (p, h) = await Gps.posicionRapida();
       if (mounted) setState(() => miPos = p);
+      _rumbo = h;
       ApiChofer.enviarPos(p.latitude, p.longitude, heading: h >= 0 ? h : null);
-      _redibujarBusqueda();
-      _redibujarViaje();
+      // La bola/flecha se mueve sola con el timer de pulso (sin redibujar → sin parpadeo).
     } catch (_) {}
   }
 
@@ -1068,7 +1066,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   Future<void> _redibujarBusqueda() async {
     final c = _mlCtrl;
     if (c == null) return;
-    try { await c.clearCircles(); _ondaCirculo=null; _yoCirculo=null; _yoFlecha=null; } catch (_) { return; }
+    try { await c.clearCircles(); _ondaCirculo=null; _yoFlecha=null; } catch (_) { return; }
     try {
       await _miPunto(c);
       for (final s in solicitudes) {
@@ -1102,7 +1100,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   Future<void> _redibujarViaje() async {
     final c = _mlCtrlViaje;
     if (c == null) return;
-    try { await c.clearLines(); await c.clearCircles(); _ondaCirculo=null; _yoCirculo=null; _yoFlecha=null; } catch (_) { return; }
+    try { await c.clearLines(); await c.clearCircles(); _ondaCirculo=null; _yoFlecha=null; } catch (_) { return; }
     final v = viajeActivo;
     try {
       if (ruta.length >= 2) {
