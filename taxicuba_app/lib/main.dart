@@ -423,6 +423,8 @@ class TripStore extends ChangeNotifier {
   int tripId = 0;
   Map<String, dynamic>? oferta;
   LatLng? posTaxi; // posición en vivo del chofer
+  LatLng? posTaxiPrev; // posición anterior (para interpolar el movimiento)
+  int posTaxiMs = 0; // instante en que llegó la última posición
   String origenTxt = 'Detectando ubicación...';
   String destinoTxt = '';
   String mensaje = 'Toca "Origen" y luego toca el mapa. Después "Destino" y toca el mapa.';
@@ -495,6 +497,14 @@ class _HomeState extends State<Home> {
   LatLng? _miUbicacion; // mi posición real (para la flecha azul)
   double _rumbo = -1; // rumbo (brújula) para la flecha de mi ubicación
   List<Map<String, dynamic>> choferesCercanos = [];
+  // --- Interpolación del taxi (para que se mueva suave, sin brincos) ---
+  ml.Symbol? _taxiSymbol; // ícono del taxi (se mueve, no se redibuja)
+  Timer? timerTaxi; // anima el deslizamiento del taxi
+  LatLng? _taxiDesde; // posición inicial del tramo
+  LatLng? _taxiHasta; // posición final del tramo
+  double _taxiT = 1; // 0..1 avance del tramo
+  int _taxiIni = 0; // ms en que arrancó el tramo
+  int _taxiDur = 1200; // duración del deslizamiento (ms)
 
   @override
   void initState() {
@@ -505,6 +515,39 @@ class _HomeState extends State<Home> {
     cargarTarifas();
     timerDrivers = Timer.periodic(const Duration(seconds: 5), (_) => _cargarDrivers());
     timerMiPos = Timer.periodic(const Duration(seconds: 3), (_) => _seguirMiPosicion());
+    // Anima el taxi suavemente entre posiciones (interpolación).
+    timerTaxi = Timer.periodic(const Duration(milliseconds: 50), (_) => _animarTaxi());
+  }
+
+  /// Guarda la nueva posición del taxi y arranca el deslizamiento desde la anterior.
+  void _setPosTaxi(LatLng nueva) {
+    final prev = store.posTaxi;
+    store.posTaxi = nueva;
+    _taxiDesde = prev ?? nueva;
+    _taxiHasta = nueva;
+    _taxiIni = DateTime.now().millisecondsSinceEpoch;
+    final d = _haversine(_taxiDesde!, _taxiHasta!);
+    // A más distancia, más tiempo de deslizamiento (entre 0.8 y 3 s).
+    _taxiDur = (800 + d * 300).clamp(800, 3000).toInt();
+    _taxiT = 0;
+  }
+
+  /// Desliza el ícono del taxi entre la posición anterior y la nueva.
+  void _animarTaxi() {
+    final c = _mlCtrlVivo ?? _mlCtrl;
+    if (c == null || _taxiSymbol == null || _taxiDesde == null || _taxiHasta == null) return;
+    final ahora = DateTime.now().millisecondsSinceEpoch;
+    _taxiT = ((ahora - _taxiIni) / _taxiDur).clamp(0.0, 1.0);
+    final a = _taxiDesde!, b = _taxiHasta!;
+    final lat = a.latitude + (b.latitude - a.latitude) * _taxiT;
+    final lng = a.longitude + (b.longitude - a.longitude) * _taxiT;
+    // Rumbo del tramo (para girar el ícono en el sentido de la marcha).
+    final br = (atan2(b.longitude - a.longitude, b.latitude - a.latitude) * 180 / pi + 360) % 360;
+    try {
+      c.updateSymbol(_taxiSymbol!, ml.SymbolOptions(
+          geometry: ml.LatLng(lat, lng),
+          iconRotate: (b.latitude != a.latitude || b.longitude != a.longitude) ? br : 0));
+    } catch (_) {}
   }
 
   /// Refresca tu ubicación en el mapa (punto azul + flecha) sin tocar el mapa.
@@ -558,6 +601,7 @@ class _HomeState extends State<Home> {
     timerDrivers?.cancel();
     timerChequeo?.cancel();
     timerMiPos?.cancel();
+    timerTaxi?.cancel();
     super.dispose();
   }
 
@@ -766,7 +810,7 @@ class _HomeState extends State<Home> {
       Api.conectarSocket(
         onActualizado: (d) => aplicarEstado(d),
         onPos: (p) {
-          store.posTaxi = LatLng((p['lat'] as num).toDouble(), (p['lng'] as num).toDouble());
+          _setPosTaxi(LatLng((p['lat'] as num).toDouble(), (p['lng'] as num).toDouble()));
           if (store.estado == 'aceptado' || store.estado == 'confirmado' ||
               store.estado == 'llegado' || store.estado == 'encurso') {
             store.mensaje = '🚕 Tu taxi viene en camino. Míralo en el mapa.';
@@ -790,7 +834,7 @@ class _HomeState extends State<Home> {
           if (datos['driverLat'] != null && datos['driverLng'] != null) {
             final nuevaPos = LatLng((datos['driverLat'] as num).toDouble(), (datos['driverLng'] as num).toDouble());
             if (store.posTaxi == null || store.posTaxi!.latitude != nuevaPos.latitude || store.posTaxi!.longitude != nuevaPos.longitude) {
-              store.posTaxi = nuevaPos;
+              _setPosTaxi(nuevaPos);
               store.update();
             }
           }
@@ -896,6 +940,7 @@ class _HomeState extends State<Home> {
     store.posTaxi = null; // Reset taxi position when cleaning/starting new
     store.km = 0; store.estado = 'idle'; store.choferNombre = '';
     store.choferId = ''; store.tripId = 0; store.oferta = null; store.posTaxi = null;
+    _taxiSymbol = null; _taxiDesde = null; _taxiHasta = null;
     store.mensaje = 'Limpio. Marca origen de nuevo.';
     store.update();
   }
@@ -1536,7 +1581,8 @@ class _HomeState extends State<Home> {
     try {
       await c.clearLines();
       await c.clearCircles();
-      await c.clearSymbols();
+      // OJO: NO borramos los símbolos aquí, porque eso recrearía el taxi y
+      // volvería a "saltar". El ícono del taxi se crea una vez y se mueve.
     } catch (_) { return; }
     try {
       if (store.ruta.length >= 2) {
@@ -1544,11 +1590,17 @@ class _HomeState extends State<Home> {
             geometry: store.ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
             lineColor: '#1565C0', lineWidth: 4));
       }
-      if (store.posTaxi != null) {
-        await c.addSymbol(ml.SymbolOptions(
-            geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
-            iconImage: 'veh_auto', iconSize: 0.8));
+      // Crea el ícono del taxi una sola vez; luego la animación lo desliza.
+      if (store.posTaxi != null && _taxiSymbol == null) {
+        try {
+          _taxiSymbol = await c.addSymbol(ml.SymbolOptions(
+              geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
+              iconImage: 'veh_auto', iconSize: 0.8));
+          _taxiDesde = store.posTaxi;
+          _taxiHasta = store.posTaxi;
+        } catch (_) {}
       }
+      // Mi ubicación (flecha azul) en la vista en vivo.
       if (_miUbicacion != null) {
         try {
           await c.addSymbol(ml.SymbolOptions(
