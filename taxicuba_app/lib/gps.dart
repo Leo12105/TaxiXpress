@@ -3,6 +3,17 @@ import 'package:latlong2/latlong.dart';
 
 class Gps {
   static const _canal = MethodChannel('cu.taxicuba/gps');
+  static const _canalPos = EventChannel('cu.taxicuba/posicion');
+
+  /// Flujo continuo de ubicación (el GPS del teléfono lo empuja solo).
+  /// Emite (posición, rumbo) en cada lectura.
+  static Stream<(LatLng, double)> get flujo =>
+      _canalPos.receiveBroadcastStream().map((e) {
+        final m = Map<dynamic, dynamic>.from(e as Map);
+        final pos = LatLng((m['lat'] as num).toDouble(), (m['lng'] as num).toDouble());
+        final h = (m['heading'] as num?)?.toDouble() ?? -1;
+        return (pos, h);
+      });
 
   /// Devuelve posición GPS real o lanza error (permiso/timeout).
   static Future<LatLng> posicion() async {

@@ -491,7 +491,8 @@ class _HomeState extends State<Home> {
   int tab = 0;
   Timer? timerChequeo;
   Timer? timerDrivers;
-  Timer? timerMiPos; // sigue tu ubicación en vivo
+  Timer? timerMiPos; // (ya no se usa; la posición llega por el flujo)
+  StreamSubscription<(LatLng, double)>? _subPos;
   bool _origenManual = false; // true si el usuario fijó el origen a mano
   LatLng? _ultimoGeo; // última posición usada para geocodificar la dirección
   LatLng? _miUbicacion; // mi posición real (para la flecha azul)
@@ -521,7 +522,8 @@ class _HomeState extends State<Home> {
     _disclosureUbicacion();
     cargarTarifas();
     timerDrivers = Timer.periodic(const Duration(seconds: 5), (_) => _cargarDrivers());
-    timerMiPos = Timer.periodic(const Duration(seconds: 3), (_) => _seguirMiPosicion());
+    // Ubicación en vivo: el GPS empuja cada lectura (sin preguntar cada 3 s).
+    _subPos = Gps.flujo.listen(_onPosicion);
     // Anima el taxi y mi punto suavemente (interpolación).
     timerTaxi = Timer.periodic(const Duration(milliseconds: 50), (_) { _animarTaxi(); _animarYo(); });
   }
@@ -543,10 +545,23 @@ class _HomeState extends State<Home> {
   /// Guarda mi nueva posición y arranca el deslizamiento desde la anterior.
   void _setMiUbicacion(LatLng nueva, double rumbo) {
     final prev = _miUbicacion;
-    _miUbicacion = nueva;
+    // Filtro suave: mezcla la posición vieja con la nueva para quitar el
+    // temblor del GPS (así el punto no "tiembla" ni salta).
+    LatLng objetivo = nueva;
+    if (prev != null) {
+      final d = _haversine(prev, nueva);
+      if (d < 0.03) {
+        // Movimiento normal: suavizado fuerte (80% viejo, 20% nuevo).
+        objetivo = LatLng(
+            prev.latitude * 0.8 + nueva.latitude * 0.2,
+            prev.longitude * 0.8 + nueva.longitude * 0.2);
+      }
+      // Movimiento grande (te moviste de verdad): usa el nuevo directo.
+    }
+    _miUbicacion = objetivo;
     _rumbo = rumbo;
-    _yoDesde = prev ?? nueva;
-    _yoHasta = nueva;
+    _yoDesde = prev ?? objetivo;
+    _yoHasta = objetivo;
     _yoIni = DateTime.now().millisecondsSinceEpoch;
     final d = _haversine(_yoDesde!, _yoHasta!);
     _yoDur = (500 + d * 400).clamp(500, 2000).toInt();
@@ -600,26 +615,25 @@ class _HomeState extends State<Home> {
     } catch (_) {}
   }
 
-  /// Refresca tu ubicación en el mapa (punto azul + flecha) sin tocar el mapa.
-  Future<void> _seguirMiPosicion() async {
-    try {
-      final (p, h) = await Gps.posicionRapida();
-      if (!mounted) return;
-      _setMiUbicacion(p, h);
-      // El origen sigue tu GPS solo si no lo fijaste a mano.
-      if (!_origenManual) {
-        final prev = store.origen;
-        if (prev == null || _haversine(prev, p) > 0.008) store.origen = p;
-      }
-      // Refresca la dirección mostrada al moverte lo suficiente.
-      final g = _ultimoGeo;
-      if (g == null || _haversine(g, p) > 0.25) {
-        _ultimoGeo = p;
-        final nombre = await Lugares.nombreDe(p);
-        if (mounted && !_origenManual) store.origenTxt = nombre;
-      }
-      store.update();
-    } catch (_) {}
+  /// Recibe una posición nueva del GPS (llega sola, en tiempo real).
+  void _onPosicion((LatLng, double) dato) {
+    if (!mounted) return;
+    final (p, h) = dato;
+    _setMiUbicacion(p, h);
+    // El origen sigue tu GPS solo si no lo fijaste a mano.
+    if (!_origenManual) {
+      final prev = store.origen;
+      if (prev == null || _haversine(prev, p) > 0.008) store.origen = p;
+    }
+    // Refresca la dirección mostrada al moverte lo suficiente.
+    final g = _ultimoGeo;
+    if (g == null || _haversine(g, p) > 0.25) {
+      _ultimoGeo = p;
+      Lugares.nombreDe(p).then((nombre) {
+        if (mounted && !_origenManual) { store.origenTxt = nombre; store.update(); }
+      });
+    }
+    setState(() {});
   }
 
   // Aviso de uso de ubicación (una sola vez, antes del permiso del sistema).
@@ -651,6 +665,7 @@ class _HomeState extends State<Home> {
     timerChequeo?.cancel();
     timerMiPos?.cancel();
     timerTaxi?.cancel();
+    _subPos?.cancel();
     super.dispose();
   }
 

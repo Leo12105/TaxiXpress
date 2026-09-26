@@ -22,8 +22,19 @@ class MainActivity : FlutterActivity() {
     // Última ubicación recibida del GPS (se actualiza en vivo)
     private var ultima: Location? = null
     private var escuchando = false
+    // Stream de ubicación en vivo (empuja cada lectura a Flutter).
+    private var posSink: io.flutter.plugin.common.EventChannel.EventSink? = null
     private val oyente = object : LocationListener {
-        override fun onLocationChanged(l: Location) { ultima = l }
+        override fun onLocationChanged(l: Location) {
+            ultima = l
+            // Empuja la posición a Flutter en cada lectura (sin que pregunte).
+            try {
+                posSink?.success(mapOf(
+                    "lat" to l.latitude, "lng" to l.longitude,
+                    "heading" to (if (l.hasBearing()) l.bearing.toDouble() else rumboActual),
+                    "acc" to l.accuracy.toDouble(), "t" to l.time))
+            } catch (_: Exception) {}
+        }
         override fun onStatusChanged(p: String?, e: Int, x: Bundle?) {}
         override fun onProviderEnabled(p: String) {}
         override fun onProviderDisabled(p: String) {}
@@ -70,6 +81,22 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Canal de ubicación en vivo (stream)
+        io.flutter.plugin.common.EventChannel(flutterEngine.dartExecutor.binaryMessenger, "cu.taxicuba/posicion")
+            .setStreamHandler(object : io.flutter.plugin.common.EventChannel.StreamHandler {
+                override fun onListen(args: Any?, sink: io.flutter.plugin.common.EventChannel.EventSink?) {
+                    posSink = sink
+                    escuchando = false
+                    iniciarEscucha()
+                    // Manda la última conocida de una vez (para no esperar).
+                    ultima?.let {
+                        try { sink?.success(mapOf("lat" to it.latitude, "lng" to it.longitude,
+                            "heading" to (if (it.hasBearing()) it.bearing.toDouble() else rumboActual),
+                            "acc" to it.accuracy.toDouble(), "t" to it.time)) } catch (_: Exception) {}
+                    }
+                }
+                override fun onCancel(args: Any?) { posSink = null }
+            })
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CANAL)
             .setMethodCallHandler { llamada, res ->
                 when (llamada.method) {
@@ -139,8 +166,9 @@ class MainActivity : FlutterActivity() {
         if (escuchando) return
         try {
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
-            try { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
+            // Lecturas frecuentes (600 ms) y 0 m de distancia → lo más suave posible.
+            try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 600L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
+            try { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 600L, 0f, oyente, Looper.getMainLooper()) } catch (_: Exception) {}
             escuchando = true
         } catch (_: Exception) {}
     }
