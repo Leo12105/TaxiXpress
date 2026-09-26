@@ -22,16 +22,35 @@ class MainActivity : FlutterActivity() {
     // Última ubicación recibida del GPS (se actualiza en vivo)
     private var ultima: Location? = null
     private var escuchando = false
+    // Punto de referencia para calcular el rumbo del movimiento (filtra el ruido).
+    private var refRumbo: Location? = null
+    private var rumboMov = -1.0
     // Stream de ubicación en vivo (empuja cada lectura a Flutter).
     private var posSink: io.flutter.plugin.common.EventChannel.EventSink? = null
     private val oyente = object : LocationListener {
         override fun onLocationChanged(l: Location) {
             ultima = l
-            // Empuja la posición a Flutter en cada lectura (sin que pregunte).
+            // Calcula el rumbo del movimiento entre puntos separados (>=4 m),
+            // así no "camina para otro lado" por el ruido del GPS.
+            try {
+                val ref = refRumbo
+                if (ref == null) {
+                    refRumbo = Location(l)
+                } else {
+                    val d = ref.distanceTo(l)
+                    if (d >= 4f) {
+                        val nuevo = (ref.bearingTo(l).toDouble() + 360.0) % 360.0
+                        rumboMov = suavizarAngulo(rumboMov, nuevo, 0.4)
+                        refRumbo = Location(l)
+                    }
+                }
+            } catch (_: Exception) {}
+            // Rumbo a reportar: el del movimiento si lo hay; si no, la brújula.
+            val rumbo = if (rumboMov >= 0) rumboMov else rumboActual
             try {
                 posSink?.success(mapOf(
                     "lat" to l.latitude, "lng" to l.longitude,
-                    "heading" to (if (l.hasBearing()) l.bearing.toDouble() else rumboActual),
+                    "heading" to rumbo,
                     "acc" to l.accuracy.toDouble(), "t" to l.time))
             } catch (_: Exception) {}
         }
@@ -43,6 +62,15 @@ class MainActivity : FlutterActivity() {
     // Rumbo (brújula) para la flecha azul de "mi ubicación"
     private var rumboActual = -1.0
     private var sensorMgr: android.hardware.SensorManager? = null
+    // Filtro de rumbo: suaviza el giro para que la flecha no brinque.
+    private fun suavizarAngulo(viejo: Double, nuevo: Double, factor: Double): Double {
+        if (viejo < 0) return nuevo
+        var diff = ((nuevo - viejo + 540.0) % 360.0) - 180.0
+        var r = viejo + diff * factor
+        if (r < 0) r += 360.0
+        if (r >= 360) r -= 360.0
+        return r
+    }
     private val sensorOyente = object : android.hardware.SensorEventListener {
         override fun onSensorChanged(e: android.hardware.SensorEvent) {
             try {
@@ -52,7 +80,8 @@ class MainActivity : FlutterActivity() {
                 android.hardware.SensorManager.getOrientation(r, o)
                 var deg = Math.toDegrees(o[0].toDouble())
                 if (deg < 0) deg += 360.0
-                rumboActual = deg
+                // Suaviza el giro (15% hacia el nuevo valor en cada lectura).
+                rumboActual = suavizarAngulo(rumboActual, deg, 0.15)
             } catch (_: Exception) {}
         }
         override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}

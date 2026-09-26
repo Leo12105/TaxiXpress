@@ -543,6 +543,15 @@ class _HomeState extends State<Home> {
   }
 
   /// Guarda mi nueva posición y arranca el deslizamiento desde la anterior.
+  double _suavizarAngulo(double viejo, double nuevo) {
+    if (viejo < 0) return nuevo;
+    var diff = ((nuevo - viejo + 540) % 360) - 180;
+    var r = viejo + diff * 0.25; // 25% hacia el nuevo valor
+    if (r < 0) r += 360;
+    if (r >= 360) r -= 360;
+    return r;
+  }
+
   void _setMiUbicacion(LatLng nueva, double rumbo) {
     final prev = _miUbicacion;
     // Filtro suave: mezcla la posición vieja con la nueva para quitar el
@@ -559,7 +568,8 @@ class _HomeState extends State<Home> {
       // Movimiento grande (te moviste de verdad): usa el nuevo directo.
     }
     _miUbicacion = objetivo;
-    _rumbo = rumbo;
+    // Rumbo suavizado (la flecha gira liso, sin brincos).
+    _rumbo = _suavizarAngulo(_rumbo, rumbo);
     _yoDesde = prev ?? objetivo;
     _yoHasta = objetivo;
     _yoIni = DateTime.now().millisecondsSinceEpoch;
