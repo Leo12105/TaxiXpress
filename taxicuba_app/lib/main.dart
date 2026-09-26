@@ -516,7 +516,7 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
-    store.addListener(() { setState(() {}); _redibujarMapa(); _redibujarVivo(); });
+    store.addListener(() { setState(() {}); _redibujarSiCambio(); });
     _cargarDrivers();
     _disclosureUbicacion();
     cargarTarifas();
@@ -524,6 +524,20 @@ class _HomeState extends State<Home> {
     timerMiPos = Timer.periodic(const Duration(seconds: 3), (_) => _seguirMiPosicion());
     // Anima el taxi y mi punto suavemente (interpolación).
     timerTaxi = Timer.periodic(const Duration(milliseconds: 50), (_) { _animarTaxi(); _animarYo(); });
+  }
+
+  /// Redibuja el mapa solo si cambió algo "estático" (ruta, destino, paradas,
+  /// origen, choferes cercanos). Así el punto y el taxi no parpadean al moverse.
+  int _firmaMapa = 0;
+  void _redibujarSiCambio() {
+    final firma = Object.hash(
+        store.ruta.length, store.destino?.latitude, store.destino?.longitude,
+        store.paradas.length, _origenManual, store.origen?.latitude,
+        store.origen?.longitude, choferesCercanos.length);
+    if (firma == _firmaMapa) return;
+    _firmaMapa = firma;
+    _redibujarMapa();
+    _redibujarVivo();
   }
 
   /// Guarda mi nueva posición y arranca el deslizamiento desde la anterior.
