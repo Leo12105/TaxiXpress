@@ -6,13 +6,15 @@ class Gps {
   static const _canalPos = EventChannel('cu.taxicuba/posicion');
 
   /// Flujo continuo de ubicación (el GPS del teléfono lo empuja solo).
-  /// Emite (posición, rumbo) en cada lectura.
-  static Stream<(LatLng, double)> get flujo =>
+  /// Emite posición, rumbo y precisión (metros). La precisión sirve para
+  /// descartar lecturas malas (ej. cuando el GPS pierde señal).
+  static Stream<(LatLng, double, double)> get flujo =>
       _canalPos.receiveBroadcastStream().map((e) {
         final m = Map<dynamic, dynamic>.from(e as Map);
         final pos = LatLng((m['lat'] as num).toDouble(), (m['lng'] as num).toDouble());
         final h = (m['heading'] as num?)?.toDouble() ?? -1;
-        return (pos, h);
+        final acc = (m['acc'] as num?)?.toDouble() ?? 999;
+        return (pos, h, acc);
       });
 
   /// Devuelve posición GPS real o lanza error (permiso/timeout).

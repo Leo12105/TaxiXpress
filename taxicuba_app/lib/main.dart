@@ -492,7 +492,7 @@ class _HomeState extends State<Home> {
   Timer? timerChequeo;
   Timer? timerDrivers;
   Timer? timerMiPos; // (ya no se usa; la posición llega por el flujo)
-  StreamSubscription<(LatLng, double)>? _subPos;
+  StreamSubscription<(LatLng, double, double)>? _subPos;
   bool _origenManual = false; // true si el usuario fijó el origen a mano
   LatLng? _ultimoGeo; // última posición usada para geocodificar la dirección
   LatLng? _miUbicacion; // mi posición real (para la flecha azul)
@@ -554,18 +554,12 @@ class _HomeState extends State<Home> {
 
   void _setMiUbicacion(LatLng nueva, double rumbo) {
     final prev = _miUbicacion;
-    // Filtro suave: mezcla la posición vieja con la nueva para quitar el
-    // temblor del GPS (así el punto no "tiembla" ni salta).
+    // Suavizado ligero: sigue bien el movimiento pero quita el temblor.
     LatLng objetivo = nueva;
     if (prev != null) {
-      final d = _haversine(prev, nueva);
-      if (d < 0.03) {
-        // Movimiento normal: suavizado fuerte (80% viejo, 20% nuevo).
-        objetivo = LatLng(
-            prev.latitude * 0.8 + nueva.latitude * 0.2,
-            prev.longitude * 0.8 + nueva.longitude * 0.2);
-      }
-      // Movimiento grande (te moviste de verdad): usa el nuevo directo.
+      objetivo = LatLng(
+          prev.latitude * 0.35 + nueva.latitude * 0.65,
+          prev.longitude * 0.35 + nueva.longitude * 0.65);
     }
     _miUbicacion = objetivo;
     // Rumbo suavizado (la flecha gira liso, sin brincos).
@@ -574,7 +568,7 @@ class _HomeState extends State<Home> {
     _yoHasta = objetivo;
     _yoIni = DateTime.now().millisecondsSinceEpoch;
     final d = _haversine(_yoDesde!, _yoHasta!);
-    _yoDur = (500 + d * 400).clamp(500, 2000).toInt();
+    _yoDur = (400 + d * 400).clamp(400, 1500).toInt();
     _yoT = 0;
   }
 
@@ -626,9 +620,14 @@ class _HomeState extends State<Home> {
   }
 
   /// Recibe una posición nueva del GPS (llega sola, en tiempo real).
-  void _onPosicion((LatLng, double) dato) {
+  void _onPosicion((LatLng, double, double) dato) {
     if (!mounted) return;
-    final (p, h) = dato;
+    final (p, h, acc) = dato;
+    // Descarta lecturas malas (GPS impreciso, ej. al perder señal o al mover
+    // bruscamente el teléfono). Precisión > 40 m = basura.
+    if (acc > 40) return;
+    // Descarta "saltos" imposibles (> 120 m de golpe): ruido del GPS.
+    if (_miUbicacion != null && _haversine(_miUbicacion!, p) > 0.12) return;
     _setMiUbicacion(p, h);
     // El origen sigue tu GPS solo si no lo fijaste a mano.
     if (!_origenManual) {

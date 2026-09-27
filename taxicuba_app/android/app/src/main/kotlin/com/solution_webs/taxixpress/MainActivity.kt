@@ -29,8 +29,10 @@ class MainActivity : FlutterActivity() {
     private var posSink: io.flutter.plugin.common.EventChannel.EventSink? = null
     private val oyente = object : LocationListener {
         override fun onLocationChanged(l: Location) {
+            // Ignora lecturas muy imprecisas (GPS perdido): no las propaga.
+            if (l.hasAccuracy() && l.accuracy > 40f) return
             ultima = l
-            // Calcula el rumbo del movimiento entre puntos separados (>=4 m),
+            // Calcula el rumbo del movimiento entre puntos separados (>=6 m),
             // así no "camina para otro lado" por el ruido del GPS.
             try {
                 val ref = refRumbo
@@ -38,7 +40,7 @@ class MainActivity : FlutterActivity() {
                     refRumbo = Location(l)
                 } else {
                     val d = ref.distanceTo(l)
-                    if (d >= 4f) {
+                    if (d >= 6f) {
                         val nuevo = (ref.bearingTo(l).toDouble() + 360.0) % 360.0
                         rumboMov = suavizarAngulo(rumboMov, nuevo, 0.4)
                         refRumbo = Location(l)
