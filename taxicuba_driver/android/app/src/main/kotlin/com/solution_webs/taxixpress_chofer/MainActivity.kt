@@ -138,6 +138,7 @@ class MainActivity : FlutterActivity() {
                     "iniciar" -> {
                         pedirNotificaciones()
                         pedirBateria()
+                        pedirOverlay()
                         val i = Intent(this, ServicioChofer::class.java)
                         i.putExtra("token", llamada.argument<String>("token"))
                         i.putExtra("base", llamada.argument<String>("base"))
@@ -166,6 +167,19 @@ class MainActivity : FlutterActivity() {
             // Diálogo oficial del sistema (sin salir a la pantalla de Ajustes).
             val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
             i.data = android.net.Uri.parse("package:$packageName")
+            startActivity(i)
+        } catch (_: Exception) {}
+    }
+
+    private fun pedirOverlay() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (android.provider.Settings.canDrawOverlays(this)) return
+        val sp = getSharedPreferences(ServicioChofer.PREFS, Context.MODE_PRIVATE)
+        if (sp.getBoolean("overlay_pedido", false)) return
+        sp.edit().putBoolean("overlay_pedido", true).apply()
+        try {
+            val i = Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:$packageName"))
             startActivity(i)
         } catch (_: Exception) {}
     }
