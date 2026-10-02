@@ -815,8 +815,7 @@ class PantallaChofer extends StatefulWidget {
 
 class _PantallaChoferState extends State<PantallaChofer> {
   bool online = true; // conectado = listo para recibir viajes
-  ml.MapLibreMapController? _mlCtrl;
-  ml.MapLibreMapController? _mlCtrlViaje;
+  ml.MapLibreMapController? _mlCtrl; // un solo mapa (menos memoria)
   LatLng miPos = ApiChofer.provincia.centro;
   List<Viaje> solicitudes = [];
   Viaje? viajeActivo;
@@ -947,6 +946,9 @@ class _PantallaChoferState extends State<PantallaChofer> {
     timerPos?.cancel();
     timerChequeo?.cancel();
     timerRuta?.cancel();
+    // Libera los mapas para devolver memoria (evita que Android mate la app).
+    try { _mlCtrl?.dispose(); } catch (_) {}
+    _mlCtrl = null;
     super.dispose();
   }
 
@@ -978,7 +980,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
     try {
       final p = await Gps.posicion();
       setState(() => miPos = p);
-      (viajeActivo != null ? _mlCtrlViaje : _mlCtrl)?.animateCamera(
+      _mlCtrl?.animateCamera(
           ml.CameraUpdate.newLatLngZoom(ml.LatLng(p.latitude, p.longitude), 15));
     } catch (e) {
       snack('$e');
@@ -1013,7 +1015,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   }
 
   Future<void> _estiloListoViaje() async {
-    await _cargarImagenes(_mlCtrlViaje);
+    await _cargarImagenes(_mlCtrl);
     await _redibujarViaje();
   }
 
@@ -1077,7 +1079,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   }
 
   Future<void> _redibujarViaje() async {
-    final c = _mlCtrlViaje;
+    final c = _mlCtrl;
     if (c == null) return;
     try { await c.clearLines(); await c.clearCircles(); } catch (_) { return; }
     final v = viajeActivo;
@@ -1112,7 +1114,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
 
   void _encuadrarViaje(List<LatLng> pts) {
     if (pts.isEmpty) return;
-    _mlCtrlViaje?.animateCamera(ml.CameraUpdate.newLatLngBounds(_boundsDe(pts),
+    _mlCtrl?.animateCamera(ml.CameraUpdate.newLatLngBounds(_boundsDe(pts),
         left: 40, right: 40, top: 40, bottom: 260));
   }
 
@@ -1345,7 +1347,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
     return Stack(children: [
       Positioned.fill(
         child: ml.MapLibreMap(
-          key: const ValueKey('mapa-viaje'),
+          key: const ValueKey('mapa-chofer'),
           styleString: 'https://tiles.openfreemap.org/styles/liberty',
           initialCameraPosition: ml.CameraPosition(
             target: ml.LatLng(v.origen.latitude, v.origen.longitude), zoom: 14),
@@ -1353,7 +1355,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
           minMaxZoomPreference: const ml.MinMaxZoomPreference(3, 20),
           logoEnabled: false,
           attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
-          onMapCreated: (c) => _mlCtrlViaje = c,
+          onMapCreated: (c) => _mlCtrl = c,
           onStyleLoadedCallback: _estiloListoViaje,
         ),
       ),
@@ -1646,7 +1648,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
               // Mapa a pantalla completa
               Positioned.fill(
                 child: ml.MapLibreMap(
-                  key: const ValueKey('mapa-busqueda'),
+                  key: const ValueKey('mapa-chofer'),
                   styleString: 'https://tiles.openfreemap.org/styles/liberty',
                   initialCameraPosition: ml.CameraPosition(
                     target: ml.LatLng(miPos.latitude, miPos.longitude), zoom: 12),
