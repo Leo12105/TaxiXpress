@@ -917,8 +917,8 @@ class _PantallaChoferState extends State<PantallaChofer> {
       final (p, h) = await Gps.posicionRapida();
       if (mounted) setState(() => miPos = p);
       ApiChofer.enviarPos(p.latitude, p.longitude, heading: h >= 0 ? h : null);
+      // Solo mueve mi círculo verde (sin borrar/redibujar → no parpadea).
       _redibujarBusqueda();
-      _redibujarViaje();
     } catch (_) {}
   }
 
@@ -1009,7 +1009,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
 
   Future<void> _estiloListoBusqueda() async {
     await _cargarImagenes(_mlCtrl);
-    await _redibujarBusqueda();
+    await _redibujarSolicitudes();
   }
 
   Future<void> _estiloListoViaje() async {
@@ -1017,12 +1017,34 @@ class _PantallaChoferState extends State<PantallaChofer> {
     await _redibujarViaje();
   }
 
+  ml.Circle? _yoCirculo; // mi posición (verde)
+
   Future<void> _redibujarBusqueda() async {
+    final c = _mlCtrl;
+    if (c == null) return;
+    // Mi círculo verde: se crea UNA vez y luego solo se mueve (no parpadea).
+    if (_yoCirculo == null) {
+      try {
+        _yoCirculo = await c.addCircle(ml.CircleOptions(
+            geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+            circleRadius: 10, circleColor: '#2E7D32',
+            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      } catch (_) {}
+      return;
+    }
+    try {
+      c.updateCircle(_yoCirculo!, ml.CircleOptions(
+          geometry: ml.LatLng(miPos.latitude, miPos.longitude)));
+    } catch (_) {}
+  }
+
+  /// Redibuja solicitudes y ayudas (capa aparte, se refresca cuando cambian).
+  Future<void> _redibujarSolicitudes() async {
     final c = _mlCtrl;
     if (c == null) return;
     try { await c.clearCircles(); } catch (_) { return; }
     try {
-      await c.addCircle(ml.CircleOptions(
+      _yoCirculo = await c.addCircle(ml.CircleOptions(
           geometry: ml.LatLng(miPos.latitude, miPos.longitude),
           circleRadius: 10, circleColor: '#2E7D32',
           circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
@@ -1199,7 +1221,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
             .toList();
       });
       _resolverDirecciones(solicitudes);
-      _redibujarBusqueda();
+      _redibujarSolicitudes();
     } catch (e) {
       if (mounted) setState(() => sinConexion = true);
     }
@@ -1421,11 +1443,11 @@ class _PantallaChoferState extends State<PantallaChofer> {
   }
 
   Future<void> _cargarAyudasCercanas() async {
-    if (!online) { if (mounted) setState(() => ayudas = []); _redibujarBusqueda(); return; }
+    if (!online) { if (mounted) setState(() => ayudas = []); _redibujarSolicitudes(); return; }
     try {
       final list = await ApiChofer.ayudasActivas();
       if (mounted) setState(() => ayudas = list);
-      _redibujarBusqueda();
+      _redibujarSolicitudes();
     } catch (_) {}
   }
 

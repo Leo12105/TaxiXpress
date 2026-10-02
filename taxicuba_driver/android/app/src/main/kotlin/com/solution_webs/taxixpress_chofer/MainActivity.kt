@@ -159,9 +159,12 @@ class MainActivity : FlutterActivity() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             if (pm.isIgnoringBatteryOptimizations(packageName)) return
-            // Abre DIRECTAMENTE la página de esta app (no la lista completa),
-            // para que solo haya que tocar "Batería" y elegir "Sin restricciones".
-            val i = Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            // Solo pedirlo UNA vez (no abrir Ajustes en cada arranque).
+            val sp = getSharedPreferences(ServicioChofer.PREFS, Context.MODE_PRIVATE)
+            if (sp.getBoolean("bateria_pedida", false)) return
+            sp.edit().putBoolean("bateria_pedida", true).apply()
+            // Diálogo oficial del sistema (sin salir a la pantalla de Ajustes).
+            val i = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
             i.data = android.net.Uri.parse("package:$packageName")
             startActivity(i)
         } catch (_: Exception) {}
