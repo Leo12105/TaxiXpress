@@ -508,7 +508,18 @@ class ServicioChofer : Service() {
     /** Vuelve a mostrar la burbuja (lo llama la app al abrirse). */
     fun reactivarBurbuja() {
         prefs().edit().remove("burbuja_oculta").apply()
-        handler.post { crearBurbuja() }
+        // Si la app está en pantalla, la burbuja se oculta hasta salir.
+        if (MainActivity.enPrimerPlano) quitarBurbuja() else handler.post { crearBurbuja() }
+    }
+
+    /** La app entró a pantalla: oculta la burbuja (se ve solo al salir). */
+    fun appEnPrimerPlano() {
+        handler.post { quitarBurbuja() }
+    }
+
+    /** La app salió a segundo plano: muestra la burbuja. */
+    fun appEnSegundoPlano() {
+        handler.post { if (prefs().getString("burbuja_oculta", "0") != "1") crearBurbuja() }
     }
 
     // ---------------- Notificaciones ----------------

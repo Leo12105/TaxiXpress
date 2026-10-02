@@ -41,14 +41,17 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         enPrimerPlano = true
-        // Al abrir la app, quita el aviso rojo y vuelve a mostrar la burbuja.
+        // Al abrir la app, quita el aviso rojo y oculta la burbuja
+        // (la burbuja se muestra solo al salir de la app).
         ServicioChofer.instancia?.ocultarPunto()
-        ServicioChofer.instancia?.reactivarBurbuja()
+        ServicioChofer.instancia?.appEnPrimerPlano()
     }
 
     override fun onPause() {
         super.onPause()
         enPrimerPlano = false
+        // Al salir de la app, muestra la burbuja flotante.
+        ServicioChofer.instancia?.appEnSegundoPlano()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
