@@ -196,12 +196,16 @@
       </div>
       <nav class="nav">
         <a class="nav-a on" data-sec="secChoferes" onclick="tab(this)"><span>👤</span> Choferes <span class="b" id="nChoferes" style="display:none"></span></a>
-        <a class="nav-a" data-sec="secGaraje" onclick="tab(this)"><span>🚗</span> Garaje <span class="b" id="nGaraje" style="display:none"></span></a>
-        <a class="nav-a" data-sec="secTarifas" onclick="tab(this)"><span>💰</span> Tarifas</a>
-        <a class="nav-a" data-sec="secViajes" onclick="tab(this)"><span>🧾</span> Viajes</a>
-        <a class="nav-a" data-sec="secComisiones" onclick="tab(this)"><span>🪙</span> Comisiones <span class="b" id="nCom" style="display:none"></span></a>
+        <a class="nav-a" data-sec="secClientes" onclick="tab(this)"><span>🧍</span> Clientes</a>
         <a class="nav-a" data-sec="secOperadores" onclick="tab(this)"><span>🎧</span> Operadores</a>
-        <a class="nav-a" data-sec="secApp" onclick="tab(this)"><span>📱</span> App</a>
+        <a class="nav-a" data-sec="secGaraje" onclick="tab(this)"><span>🚗</span> Garaje <span class="b" id="nGaraje" style="display:none"></span></a>
+        <a class="nav-a" data-sec="secViajes" onclick="tab(this)"><span>🧾</span> Viajes</a>
+        <a class="nav-a" data-sec="secBilletera" onclick="tab(this)"><span>💰</span> Billetera <span class="b" id="nCom" style="display:none"></span></a>
+        <a class="nav-a" data-sec="secAjustes" onclick="tab(this)"><span>⚙️</span> Ajustes</a>
+        <a class="nav-a" data-sec="secTarifas" onclick="tab(this)"><span>💵</span> Tarifas</a>
+        <a class="nav-a" data-sec="secTarifasFijas" onclick="tab(this)"><span>✈️</span> Tarifas fijas</a>
+                <a class="nav-a" data-sec="secNotif" onclick="tab(this)"><span>📣</span> Notificaciones</a>
+        <a class="nav-a" data-sec="secSmsGw" onclick="tab(this)"><span>📨</span> SMS Gateway</a>
       </nav>
       <div class="foot">
         <button class="btn btn-ghost" onclick="cargar()">↻ Actualizar</button>
@@ -227,7 +231,7 @@
         <div class="stats">
           <div class="stat"><span class="i">🧑‍✈️</span><div class="n" id="sAprob">—</div><div class="l">Choferes activos</div></div>
           <div class="stat"><span class="i">⏳</span><div class="n" id="sPend">—</div><div class="l">Pendientes</div></div>
-          <div class="stat"><span class="i">🚕</span><div class="n" id="sViajes">—</div><div class="l">Viajes totales</div></div>
+          <div class="stat"><span class="i">🚕</span><div class="n" id="sViajes">—</div><div class="l">Viajes completados</div></div>
           <div class="stat"><span class="i">💵</span><div class="n" id="sCup">—</div><div class="l">CUP en viajes</div></div>
         </div>
 
@@ -237,11 +241,29 @@
             <button id="tPend" class="on" onclick="filtro('pend')">Pendientes</button>
             <button id="tTodos" onclick="filtro('todos')">Todos</button>
           </div>
-          <div class="card"><div id="drivers" class="empty">Cargando...</div></div>
+          <div class="card">
+            <input class="f" id="buscaChofer" placeholder="🔎 Buscar por nombre o teléfono" oninput="pintarChoferes()" style="margin-bottom:12px">
+            <div id="drivers" class="empty">Cargando...</div>
+          </div>
+        </div>
+
+        <!-- CLIENTES -->
+        <div class="sec" id="secClientes">
+          <div class="card">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+              <h3 style="margin:0;flex:1">Clientes registrados</h3>
+              <input class="f" id="buscaCliente" placeholder="Buscar por nombre o teléfono" oninput="pintarClientes()" style="max-width:260px">
+            </div>
+            <div id="clientes" class="empty">Cargando...</div>
+          </div>
         </div>
 
         <!-- GARAJE -->
         <div class="sec" id="secGaraje">
+          <div class="card">
+            <h3>Vehículos por categoría</h3>
+            <div id="vehResumen" class="empty">Cargando...</div>
+          </div>
           <div class="card"><div id="vehiculos" class="empty">Cargando...</div></div>
         </div>
 
@@ -259,13 +281,59 @@
           </div>
         </div>
 
+        <!-- TARIFAS FIJAS -->
+        <div class="sec" id="secTarifasFijas">
+          <div class="card">
+            <h3>Tarifas fijas (aeropuerto, interprovincial)</h3>
+            <p class="hint" style="margin-bottom:14px">Precio FIJO en USD (no por km). Ej: llevar al aeropuerto 35 USD, recoger 40 USD. El cliente las ve en la app y pide el viaje con ese precio.</p>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px">
+              <input id="tfNombre" placeholder="Nombre (ej: Aeropuerto — llevar)">
+              <select id="tfTipo"><option value="aeropuerto">Aeropuerto</option><option value="interprovincial">Interprovincial</option><option value="otro">Otro</option></select>
+              <input id="tfO" placeholder="Origen (texto, ej: La Habana)">
+              <input id="tfD" placeholder="Destino (texto, ej: Aeropuerto José Martí)">
+              <select id="tfVeh"><option value="auto">Auto básico</option><option value="confort">Confort</option><option value="moto">Moto</option><option value="triciclo">Triciclo</option></select>
+              <input id="tfPrecio" type="number" placeholder="Precio en USD (ej: 35)">
+            </div>
+            <button class="btn btn-gold" onclick="guardarTarifaFija()">Añadir / actualizar tarifa fija</button>
+            <table id="tablaTarifasFijas" style="margin-top:16px">
+              <thead><tr><th>Nombre</th><th>Tipo</th><th>Ruta</th><th>Vehículo</th><th>USD</th><th>Activa</th><th></th></tr></thead>
+              <tbody id="filasTarifasFijas"></tbody>
+            </table>
+          </div>
+        </div>
+
         <!-- VIAJES -->
         <div class="sec" id="secViajes">
           <div class="card"><div id="trips" class="empty">Cargando...</div></div>
         </div>
 
-        <!-- COMISIONES / BILLETERA -->
-        <div class="sec" id="secComisiones">
+        <!-- BILLETERA / RECARGAS -->
+        <div class="sec" id="secBilletera">
+          <div class="card">
+            <h3>Recargas por aprobar</h3>
+            <div id="recargas" class="empty">Cargando...</div>
+          </div>
+
+          <div class="card">
+            <h3>Avisos de transferencia sin casar</h3>
+            <p class="hint" style="margin-bottom:10px">Avisos recibidos que todavía no tienen una solicitud que coincida. Revisa el texto, ajusta el teléfono y acredítalo si corresponde.</p>
+            <div id="recargasSms" class="empty">Cargando...</div>
+          </div>
+
+          <div class="card">
+            <h3>Recargas de clientes por revisar</h3>
+            <p class="hint" style="margin-bottom:10px">Clientes que pegaron su comprobante desde la billetera. Revisa el texto y acredita el monto correcto.</p>
+            <div id="recargasClientes" class="empty">Cargando...</div>
+          </div>
+
+          <div class="card">
+            <h3>Saldos de choferes</h3>
+            <div id="saldos" class="empty">Cargando...</div>
+          </div>
+        </div>
+
+        <!-- AJUSTES -->
+        <div class="sec" id="secAjustes">
           <div class="card">
             <h3>Configuración de la comisión</h3>
             <div class="grid3" style="margin-bottom:12px">
@@ -284,16 +352,6 @@
             <button class="btn btn-gold" style="margin-top:12px" onclick="guardarComision()">Guardar</button>
             <p class="hint" id="cEstado" style="margin-top:8px"></p>
           </div>
-
-          <div class="card">
-            <h3>Recargas por aprobar</h3>
-            <div id="recargas" class="empty">Cargando...</div>
-          </div>
-
-          <div class="card">
-            <h3>Saldos de choferes</h3>
-            <div id="saldos" class="empty">Cargando...</div>
-          </div>
         </div>
 
         <!-- OPERADORES -->
@@ -308,46 +366,53 @@
           </div>
         </div>
 
-        <div class="sec" id="secApp">
+        <div class="sec" id="secNotif">
           <div class="card">
-            <h3>Descargar aplicaciones</h3>
-            <p class="hint" style="margin-bottom:12px">Instala o comparte estas apps. Ábrelas en el teléfono para actualizar.</p>
-            <div class="acts" style="flex-wrap:wrap;gap:10px">
-              <button class="btn btn-gold" onclick="descargarAdmin()">📱 App admin</button>
-              <button class="btn btn-gold" onclick="descargarOperadores()">📱 App operadores</button>
-            </div>
+            <h3>Enviar notificación a los choferes</h3>
+            <p class="hint" style="margin-bottom:10px">Les llega a todos los choferes en la app (campanita 🔔).</p>
+            <input class="f" id="nTitulo" placeholder="Título (ej. Aviso importante)">
+            <textarea class="f" id="nMensaje" rows="3" style="resize:vertical;margin-top:10px" placeholder="Mensaje..."></textarea>
+            <button class="btn btn-gold" style="margin-top:12px" onclick="enviarNotificacion()">📣 Enviar a todos los choferes</button>
+            <p class="hint" id="nEstado" style="margin-top:8px"></p>
           </div>
           <div class="card">
-            <h3>Actualización de la app</h3>
-            <p class="hint" style="margin-bottom:14px">Cuando subas una nueva APK al sitio, aumenta la versión aquí. Todos los usuarios verán el aviso para actualizar.</p>
-            <div class="grid2">
+            <h3>Enviadas</h3>
+            <div id="notifLista" class="empty">Cargando...</div>
+          </div>
+        </div>
+
+        <div class="sec" id="secSmsGw">
+          <div class="card">
+            <h3>Pasarela SMS (tu propia línea)</h3>
+            <p class="hint" style="margin-bottom:14px">Envía los códigos SMS usando tu propia SIM (tablet con la app TaxiXpress SMS Gateway), en vez del proveedor externo. Más barato y sin depender de nadie.</p>
+            <div class="acts" style="flex-wrap:wrap;gap:10px;margin-bottom:14px">
+              <button class="btn btn-gold" onclick="generarClaveSms()">🔑 Generar clave</button>
+              <button class="btn btn-ghost" onclick="toggleSmsGw()" id="btnSmsOnOff">Activar</button>
+            </div>
+            <label class="f">Clave de la pasarela (pégala en la app del tablet)</label>
+            <input class="f" id="smsGwKey" readonly placeholder="—">
+            <p class="hint" id="smsGwEstado" style="margin-top:12px"></p>
+            <div class="grid2" style="margin-top:16px">
               <div>
-                <h4 style="margin-bottom:8px">🚕 App cliente</h4>
-                <label class="f">Versión publicada</label>
-                <input class="f" id="vCli" placeholder="1.1.0">
-                <label class="f" style="margin-top:10px">URL del APK</label>
-                <input class="f" id="uCli">
-                <label class="f" style="margin-top:10px">Novedades (una por línea)</label>
-                <textarea class="f" id="nCli" rows="4" style="resize:vertical"></textarea>
-                <label style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--muted);font-size:.85rem">
-                  <input type="checkbox" id="oCli" style="width:auto"> Obligatoria
-                </label>
+                <h4 style="margin-bottom:8px">📥 Descargar la app de la pasarela</h4>
+                <button class="btn btn-gold" onclick="descargarSmsGw()">📨 App SMS Gateway (tablet)</button>
               </div>
               <div>
-                <h4 style="margin-bottom:8px">🧑‍✈️ App chofer</h4>
-                <label class="f">Versión publicada</label>
-                <input class="f" id="vCho" placeholder="1.1.0">
-                <label class="f" style="margin-top:10px">URL del APK</label>
-                <input class="f" id="uCho">
-                <label class="f" style="margin-top:10px">Novedades (una por línea)</label>
-                <textarea class="f" id="nCho" rows="4" style="resize:vertical"></textarea>
-                <label style="display:flex;align-items:center;gap:8px;margin-top:10px;color:var(--muted);font-size:.85rem">
-                  <input type="checkbox" id="oCho" style="width:auto"> Obligatoria
-                </label>
+                <h4 style="margin-bottom:8px">Cómo funciona</h4>
+                <p class="hint">1. Genera la clave aquí.<br>2. Ábrela en el tablet y pégala.<br>3. Toca ACTIVAR en el tablet.<br>4. Deja el tablet encendido con tu SIM e internet.</p>
               </div>
             </div>
-            <button class="btn btn-gold" style="margin-top:16px" onclick="guardarVersion()">Guardar versión</button>
-            <p class="hint" id="estadoVer" style="margin-top:10px"></p>
+          </div>
+
+          <div class="card" style="margin-top:16px">
+            <h3>📊 Historial de SMS</h3>
+            <p class="hint">Cantidad de mensajes que ha enviado la pasarela.</p>
+            <div id="smsStats" style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:14px 0"></div>
+            <h4 style="margin:14px 0 8px">Resumen por día (últimos 14)</h4>
+            <div id="smsPorDia"></div>
+            <h4 style="margin:16px 0 8px">Últimos 50 mensajes</h4>
+            <div id="smsUltimos"></div>
+            <button class="btn btn-ghost" style="margin-top:12px" onclick="cargarSmsHistorial()">🔄 Actualizar</button>
           </div>
         </div>
       </main>
@@ -358,12 +423,16 @@
   <nav class="bottom">
     <div class="bottom-in">
       <a class="nav-a on" data-sec="secChoferes" onclick="tab(this)"><span class="ic">👤</span>Choferes<span class="b" id="mChoferes" style="display:none"></span></a>
-      <a class="nav-a" data-sec="secGaraje" onclick="tab(this)"><span class="ic">🚗</span>Garaje<span class="b" id="mGaraje" style="display:none"></span></a>
-      <a class="nav-a" data-sec="secTarifas" onclick="tab(this)"><span class="ic">💰</span>Tarifas</a>
-      <a class="nav-a" data-sec="secViajes" onclick="tab(this)"><span class="ic">🧾</span>Viajes</a>
-      <a class="nav-a" data-sec="secComisiones" onclick="tab(this)"><span class="ic">🪙</span>Comis.<span class="b" id="mCom" style="display:none"></span></a>
+      <a class="nav-a" data-sec="secClientes" onclick="tab(this)"><span class="ic">🧍</span>Clientes</a>
       <a class="nav-a" data-sec="secOperadores" onclick="tab(this)"><span class="ic">🎧</span>Oper.<span class="b" id="mOper" style="display:none"></span></a>
-      <a class="nav-a" data-sec="secApp" onclick="tab(this)"><span class="ic">📱</span>App</a>
+      <a class="nav-a" data-sec="secGaraje" onclick="tab(this)"><span class="ic">🚗</span>Garaje<span class="b" id="mGaraje" style="display:none"></span></a>
+      <a class="nav-a" data-sec="secViajes" onclick="tab(this)"><span class="ic">🧾</span>Viajes</a>
+      <a class="nav-a" data-sec="secBilletera" onclick="tab(this)"><span class="ic">💰</span>Billetera<span class="b" id="mCom" style="display:none"></span></a>
+      <a class="nav-a" data-sec="secAjustes" onclick="tab(this)"><span class="ic">⚙️</span>Ajustes</a>
+      <a class="nav-a" data-sec="secTarifas" onclick="tab(this)"><span class="ic">💵</span>Tarifas</a>
+      <a class="nav-a" data-sec="secTarifasFijas" onclick="tab(this)"><span class="ic">✈️</span>Fijas</a>
+      <a class="nav-a" data-sec="secNotif" onclick="tab(this)"><span class="ic">📣</span>Notif.</a>
+      <a class="nav-a" data-sec="secSmsGw" onclick="tab(this)"><span class="ic">📨</span>SMS</a>
     </div>
   </nav>
 </div>
@@ -377,6 +446,20 @@
       <button class="btn btn-ghost" onclick="cerrarModal()">Cerrar</button>
     </div>
     <div id="mContenido" style="margin-top:14px"></div>
+  </div>
+</div>
+
+<!-- Modal de rechazo con selección de campo -->
+<div id="modalRechazo" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.65);z-index:200;overflow:auto;padding:20px">
+  <div style="max-width:520px;margin:40px auto;background:var(--card);border:1px solid var(--stroke);border-radius:18px;padding:20px">
+    <h3 style="margin:0 0 6px">Rechazar solicitud</h3>
+    <p style="color:var(--muted);font-size:.9rem;margin:0 0 14px">Selecciona qué debe corregir el chofer. Solo tendrá que reenviar ese campo.</p>
+    <div id="rechazoCampos" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:14px"></div>
+    <textarea id="rechazoMotivo" rows="3" placeholder="Motivo adicional (opcional, se le mostrará al chofer)" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--stroke);background:var(--bg);color:inherit;font-size:.95rem"></textarea>
+    <div style="display:flex;gap:10px;margin-top:16px;justify-content:flex-end">
+      <button class="btn btn-ghost" onclick="cerrarRechazo()">Cancelar</button>
+      <button class="btn btn-red" onclick="enviarRechazo()">Enviar rechazo</button>
+    </div>
   </div>
 </div>
 
@@ -433,8 +516,8 @@
     document.querySelectorAll('.sec').forEach(s=>s.classList.remove('on'));
     const objetivo = $(sec);
     if(objetivo) objetivo.classList.add('on');
-    const tit = {secChoferes:'Choferes',secGaraje:'Garaje',secTarifas:'Tarifas',secViajes:'Viajes',
-      secComisiones:'Comisiones y billetera',secOperadores:'Operadores de soporte',secApp:'Aplicaciones'};
+    const tit = {secChoferes:'Choferes',secClientes:'Clientes',secOperadores:'Operadores de soporte',secGaraje:'Garaje',secViajes:'Viajes',
+      secBilletera:'Billetera y recargas',secAjustes:'Ajustes',secTarifas:'Tarifas',secTarifasFijas:'Tarifas fijas',secNotif:'Notificaciones',secSmsGw:'Pasarela SMS'};
     $('tituloSec').textContent = tit[sec] || '';
     window.scrollTo({top:0,behavior:'smooth'});
   }
@@ -494,6 +577,34 @@
     await fetch('admin/operadores/eliminar',{method:'POST',headers:headers(),body:JSON.stringify({id})});
     cargarOperadores();
   }
+
+  // ---- Clientes ----
+  let cacheClientes = [];
+  async function cargarClientes(){
+    const cont = $('clientes'); if(!cont) return;
+    try{
+      const c = await fetch('admin/clientes',{headers:headers()}).then(r=>r.json());
+      cacheClientes = Array.isArray(c) ? c : [];
+      pintarClientes();
+    }catch(e){ if(cont) cont.innerHTML='<div class="empty">Error al cargar clientes.</div>'; }
+  }
+  function pintarClientes(){
+    const cont = $('clientes'); if(!cont) return;
+    const q = ($('buscaCliente') ? $('buscaCliente').value : '').trim().toLowerCase();
+    let lista = cacheClientes;
+    if(q) lista = lista.filter(x=>((x.nombre||'')+' '+(x.telefono||'')+' '+(x.usuario||'')).toLowerCase().includes(q));
+    if(!lista.length){ cont.innerHTML = '<div class="empty">'+(cacheClientes.length?'Sin resultados.':'No hay clientes registrados.')+'</div>'; return; }
+    const f = x => { const d = x.creado ? new Date(x.creado).toLocaleDateString('es-CU') : '—'; return '<tr>'
+        + '<td><b>'+(x.nombre||'(sin nombre)')+'</b></td>'
+        + '<td>'+(x.telefono||'—')+'</td>'
+        + '<td class="col-hide">'+((Number(x.saldo)||0).toFixed(0))+' CUP</td>'
+        + '<td class="col-hide">'+(x.activo==1?'<span class="pill ok">Activo</span>':'<span class="pill no">Inactivo</span>')+'</td>'
+        + '<td class="col-hide">'+d+'</td></tr>'; };
+    cont.innerHTML = '<table class="fichas"><tr><th>Nombre</th><th>Teléfono</th><th class="col-hide">Saldo</th><th class="col-hide">Estado</th><th class="col-hide">Registro</th></tr>'
+      + lista.map(f).join('') + '</table>'
+      + '<div class="hint" style="margin-top:10px">Total: <b>'+cacheClientes.length+'</b> clientes</div>';
+  }
+
   let pendChoferes=0, pendVehiculos=0, pendRecargas=0;
 
   function filtro(f){
@@ -518,6 +629,8 @@
     const cont = $('drivers');
     let lista = cacheDrivers;
     if(!verTodos) lista = lista.filter(x=>!x.aprobado);
+    const q = ($('buscaChofer') ? $('buscaChofer').value : '').trim().toLowerCase();
+    if(q) lista = lista.filter(x=>((x.nombre||'')+' '+(x.telefono||'')+' '+(x.carro||'')+' '+(x.chapa||'')).toLowerCase().includes(q));
     if(!lista.length){ cont.innerHTML = '<div class="empty">'+(verTodos?'No hay choferes registrados.':'No hay solicitudes pendientes. 🎉')+'</div>'; return; }
     cont.innerHTML = '<table class="fichas"><tr><th>Chofer</th><th class="col-hide">Teléfono</th><th class="col-hide">Vehículo</th><th>Fotos (perfil · vehículo · matrícula · licencia frente · atrás)</th><th>Estado</th><th>Acciones</th></tr>' +
       lista.map(x=>{
@@ -552,6 +665,9 @@
       pintarTarifas(t.tipos||[]);
       $('tarifaActual').innerHTML = 'Tipos configurados: <b>' + (t.tipos||[]).length + '</b>';
     }catch(e){}
+    // Tarifas fijas
+    cargarTarifasFijas();
+    cargarSmsGw();
 
     // Choferes
     try{
@@ -567,13 +683,16 @@
       const g = await fetch('admin/vehiculos',{headers:headers()}).then(r=>r.json());
       pintarVehiculos(Array.isArray(g)?g:[]);
     }catch(e){}
+    try{ await cargarVehiculosResumen(); }catch(e){}
+    try{ await cargarAdminNotificaciones(); }catch(e){}
 
     // Viajes
     try{
       const v = await fetch('admin/trips',{headers:headers()}).then(r=>r.json());
       const lista = Array.isArray(v)?v:[];
-      $('sViajes').textContent = lista.length;
-      $('sCup').textContent = lista.reduce((a,x)=>a+(Number(x.precio)||0),0).toFixed(0);
+      const hechos = lista.filter(x=>x.status==='terminado');
+      $('sViajes').textContent = hechos.length;
+      $('sCup').textContent = hechos.reduce((a,x)=>a+(Number(x.precio)||0),0).toFixed(0);
       $('trips').innerHTML = lista.length ? '<table class="fichas"><tr><th>#</th><th>Cliente</th><th class="col-hide">Distancia</th><th>Precio</th><th>Estado</th><th class="col-hide">Chofer</th></tr>' +
         lista.map(x=>`<tr><td>${x.id}</td><td>${x.clienteNombre||x.clientId||''}</td><td class="col-hide">${x.km!=null?(+x.km).toFixed(1)+' km':'—'}</td><td><b>${x.precio!=null?(+x.precio).toFixed(0):'—'} CUP</b></td><td>${estTrip(x.status)}</td><td class="col-hide">${x.driverNombre||'—'}</td></tr>`).join('')+'</table>'
         : '<div class="empty">Aún no hay viajes.</div>';
@@ -584,6 +703,8 @@
     try{ await cargarComision(); }catch(e){}
     // Operadores
     try{ await cargarOperadores(); }catch(e){}
+    // Clientes
+    try{ await cargarClientes(); }catch(e){}
     // Contadores pendientes (badges)
     try{
       const d = cacheDrivers || [];
@@ -606,6 +727,8 @@
     try { const w = await fetch('admin/whatsapp',{headers:headers()}).then(r=>r.json()); $('cWhatsapp').value = w.url||''; } catch(e){}
     $('cEstado').textContent = `Comisión ${c.comision_porc}% · saldo mínimo ${c.saldo_minimo} · recarga mínima ${c.recarga_minima}`;
     await cargarRecargas();
+    await cargarRecargasSms();
+    await cargarRecargasClientes();
     await cargarSaldos();
   }
   async function guardarComision(){
@@ -621,7 +744,9 @@
     const pend = r.filter(x=>x.estado==='pendiente');
     const otros = r.filter(x=>x.estado!=='pendiente');
     const fila = x => {
-      const comp = x.comprobante ? `<a href="${fotoUrl(x.comprobante)}" target="_blank"><img class="thumb" src="${fotoUrl(x.comprobante)}"></a>` : '—';
+      const comp = !x.comprobante ? '—' : (/^(\/fotos\/|https?:)/.test(x.comprobante)
+        ? `<a href="${fotoUrl(x.comprobante)}" target="_blank"><img class="thumb" src="${fotoUrl(x.comprobante)}"></a>`
+        : '<div style="max-width:280px;white-space:pre-wrap;font-size:12px">'+String(x.comprobante).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]))+'</div>');
       const color = x.estado==='aprobada'?'ok':x.estado==='rechazada'?'no':'pend';
       const acts = x.estado==='pendiente'
         ? `<button class="btn btn-green" onclick="aprobarRecarga(${x.id})">Aprobar</button> <button class="btn btn-red" onclick="rechazarRecarga(${x.id})">Rechazar</button>`
@@ -633,6 +758,59 @@
   }
   async function aprobarRecarga(id){ await fetch('admin/recarga/aprobar',{method:'POST',headers:headers(),body:JSON.stringify({id})}); cargarRecargas(); cargarSaldos(); }
   async function rechazarRecarga(id){ if(!confirm('¿Rechazar esta recarga?'))return; await fetch('admin/recarga/rechazar',{method:'POST',headers:headers(),body:JSON.stringify({id})}); cargarRecargas(); }
+  async function cargarRecargasSms(){
+    let r = [];
+    try { r = await fetch('admin/recargas-sms-pend',{headers:headers()}).then(r=>r.json()); } catch(e){}
+    const esc = s => String(s==null?'':s).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+    if(!Array.isArray(r) || !r.length){ $('recargasSms').innerHTML='<div class="empty">No hay recargas SMS por revisar.</div>'; return; }
+    const fila = x => `<tr>
+        <td><input class="f" id="rsmsTel${x.id}" value="${esc(x.telefono)}" style="width:120px" placeholder="teléfono"><br><small>${esc(x.motivo)}</small></td>
+        <td><input class="f" id="rsmsMonto${x.id}" type="number" value="${(x.monto||0)}" style="width:90px"></td>
+        <td><small>${esc(x.txid)||'—'}<br>${esc(x.cuenta)||''}</small></td>
+        <td><small>${esc(x.texto)}</small></td>
+        <td><button class="btn btn-green" onclick="aprobarRecargaSms(${x.id})">Acreditar</button> <button class="btn btn-red" onclick="rechazarRecargaSms(${x.id})">Rechazar</button></td>
+      </tr>`;
+    $('recargasSms').innerHTML = '<table class="fichas"><tr><th>Teléfono</th><th>Monto</th><th>Txid / Cuenta</th><th>Texto</th><th>Acciones</th></tr>'+r.map(fila).join('')+'</table>';
+  }
+  async function aprobarRecargaSms(id){
+    const telefono = ($('rsmsTel'+id).value||'').replace(/\D/g,'');
+    const monto = Number($('rsmsMonto'+id).value)||0;
+    const r = await fetch('admin/recarga-sms/aprobar',{method:'POST',headers:headers(),body:JSON.stringify({id,telefono,monto})});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok){ alert(d.error||'No se pudo acreditar'); return; }
+    cargarRecargasSms(); cargarRecargas(); cargarSaldos();
+  }
+  async function rechazarRecargaSms(id){
+    if(!confirm('¿Rechazar esta recarga SMS?'))return;
+    await fetch('admin/recarga-sms/rechazar',{method:'POST',headers:headers(),body:JSON.stringify({id})});
+    cargarRecargasSms();
+  }
+  async function cargarRecargasClientes(){
+    let r = [];
+    try { r = await fetch('admin/recargas-cliente',{headers:headers()}).then(r=>r.json()); } catch(e){}
+    const esc = s => String(s==null?'':s).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+    const pend = Array.isArray(r) ? r.filter(x=>x.estado==='pendiente') : [];
+    if(!pend.length){ $('recargasClientes').innerHTML='<div class="empty">No hay recargas de clientes por revisar.</div>'; return; }
+    const fila = x => `<tr>
+        <td><b>${esc(x.clienteNombre||x.userId)}</b><br><small>${esc(x.telefono)}</small></td>
+        <td><input class="f" id="rcMonto${x.id}" type="number" value="${(x.monto||0)}" style="width:90px"></td>
+        <td><small style="white-space:pre-wrap">${esc(x.comprobante)}</small></td>
+        <td><button class="btn btn-green" onclick="aprobarRecargaCliente(${x.id})">Acreditar</button> <button class="btn btn-red" onclick="rechazarRecargaCliente(${x.id})">Rechazar</button></td>
+      </tr>`;
+    $('recargasClientes').innerHTML = '<table class="fichas"><tr><th>Cliente</th><th>Monto</th><th>Comprobante</th><th>Acciones</th></tr>'+pend.map(fila).join('')+'</table>';
+  }
+  async function aprobarRecargaCliente(id){
+    const monto = Number(($('rcMonto'+id)||{}).value)||0;
+    const r = await fetch('admin/recarga-cliente/aprobar',{method:'POST',headers:headers(),body:JSON.stringify({id,monto})});
+    const d = await r.json().catch(()=>({}));
+    if(!r.ok){ alert(d.error||'No se pudo acreditar'); return; }
+    cargarRecargasClientes(); cargarRecargas();
+  }
+  async function rechazarRecargaCliente(id){
+    if(!confirm('¿Rechazar esta recarga de cliente?'))return;
+    await fetch('admin/recarga-cliente/rechazar',{method:'POST',headers:headers(),body:JSON.stringify({id})});
+    cargarRecargasClientes();
+  }
   async function cargarSaldos(){
     const s = await fetch('admin/saldos',{headers:headers()}).then(r=>r.json());
     $('saldos').innerHTML = s.length ? '<table class="fichas"><tr><th>Chofer</th><th>Tipo</th><th>Saldo</th><th>Estado</th></tr>' +
@@ -710,11 +888,34 @@
   async function aprobar(id){    await fetch('admin/aprobar',{method:'POST',headers:headers(),body:JSON.stringify({driverId:id})});
     cargar();
   }
-  async function rechazar(id){
-    const motivo = prompt('Motivo del rechazo (se le enviará al chofer):', '');
-    if(motivo === null) return;
-    await fetch('admin/rechazar',{method:'POST',headers:headers(),body:JSON.stringify({driverId:id, motivo:motivo.trim()})});
-    cargar();
+  let rechazoDriverId = null;
+  const RECHAZO_CAMPOS = [
+    ['foto_perfil','📷 Foto de perfil'], ['licencia_frente','🪪 Licencia (frente)'],
+    ['licencia_atras','🪪 Licencia (atrás)'], ['foto_carro','🚗 Foto del vehículo'],
+    ['foto_matricula','🔖 Foto de la matrícula'], ['nombre','👤 Nombre'],
+    ['marca','🏷️ Marca'], ['modelo','🏷️ Modelo'], ['chapa','🔖 Matrícula'], ['color','🎨 Color'],
+  ];
+  function rechazar(id){
+    rechazoDriverId = id;
+    $('rechazoMotivo').value = '';
+    $('rechazoCampos').innerHTML = RECHAZO_CAMPOS.map(([v,l]) =>
+      `<label style="display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;cursor:pointer;font-size:.9rem"><input type="checkbox" value="${v}" class="rechChk"> ${l}</label>`).join('');
+    $('modalRechazo').style.display = 'block';
+  }
+  function cerrarRechazo(){ $('modalRechazo').style.display = 'none'; rechazoDriverId = null; }
+  $('modalRechazo').addEventListener('click', function(e){ if(e.target === this) cerrarRechazo(); });
+  async function enviarRechazo(){
+    if(!rechazoDriverId) return;
+    const checks = [...document.querySelectorAll('.rechChk:checked')];
+    const campos = checks.map(c => c.value);
+    if(campos.length === 0){ alert('Selecciona al menos un campo que debe corregir.'); return; }
+    const motivo = $('rechazoMotivo').value.trim();
+    // Si es un solo campo, se envía como campo específico (reenvío parcial)
+    const campo = campos.length === 1 ? campos[0] : null;
+    // Si son varios, se envían todos en el motivo y no hay campo parcial
+    const motivoFinal = campos.length > 1 ? `Corrige: ${campos.map(c => RECHAZO_CAMPOS.find(([v])=>v===c)?.[1]||c).join(', ')}. ${motivo}` : motivo;
+    await fetch('admin/rechazar',{method:'POST',headers:headers(),body:JSON.stringify({driverId:rechazoDriverId, motivo:motivoFinal, campo})});
+    cerrarRechazo(); cerrarModal(); cargar();
   }
   async function eliminar(id){
     if(!confirm('¿Eliminar definitivamente a este chofer? Se borra su perfil de la base de datos.')) return;
@@ -723,6 +924,39 @@
   }
 
   // ---- Garaje: vehículos pendientes de aprobación ----
+  async function cargarVehiculosResumen(){
+    const c = $('vehResumen'); if(!c) return;
+    try{
+      const r = await fetch('admin/vehiculos-resumen',{headers:headers()}).then(r=>r.json());
+      const nombres = {moto:'🏍️ Moto', triciclo:'🚲 Triciclo', auto:'🚗 Auto básico', confort:'🚙 Confort'};
+      const filas = (r.filas||[]).map(x=>`<span class="pill" style="margin:4px 6px 0 0">${nombres[x.categoria]||x.categoria}: <b>${x.total}</b></span>`).join('');
+      c.innerHTML = `<div style="font-size:1.05rem;margin-bottom:6px">Total de vehículos: <b>${r.total}</b></div>${filas}`;
+    }catch(e){ c.innerHTML = 'No se pudo cargar.'; }
+  }
+  async function enviarNotificacion(){
+    const titulo = ($('nTitulo').value||'').trim();
+    const mensaje = ($('nMensaje').value||'').trim();
+    if(!titulo && !mensaje){ alert('Escribe un título o un mensaje'); return; }
+    const r = await fetch('admin/notificacion',{method:'POST',headers:headers(),body:JSON.stringify({titulo,mensaje})});
+    const j = await r.json().catch(()=>({}));
+    if(r.status!=200){ alert(j.error||'No se pudo enviar'); return; }
+    $('nTitulo').value=''; $('nMensaje').value='';
+    $('nEstado').textContent = '✅ Enviada a los choferes';
+    cargarAdminNotificaciones();
+  }
+  const _escN = s => String(s==null?'':s).replace(/[<>&"]/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'}[c]));
+  async function cargarAdminNotificaciones(){
+    const c = $('notifLista'); if(!c) return;
+    let r=[]; try{ r=await fetch('admin/notificaciones',{headers:headers()}).then(r=>r.json()); }catch(e){}
+    if(!Array.isArray(r)||!r.length){ c.innerHTML='<div class="empty">No has enviado notificaciones.</div>'; return; }
+    c.innerHTML = '<table class="fichas"><tr><th>Título</th><th>Mensaje</th><th>Fecha</th><th></th></tr>'+
+      r.map(x=>`<tr><td><b>${_escN(x.titulo)}</b></td><td>${_escN(x.mensaje)}</td><td>${new Date(x.creado).toLocaleString('es-CU')}</td><td><button class="btn btn-red" onclick="eliminarNotif(${x.id})">Eliminar</button></td></tr>`).join('')+'</table>';
+  }
+  async function eliminarNotif(id){
+    if(!confirm('¿Eliminar esta notificación para todos?'))return;
+    await fetch('admin/notificacion/eliminar',{method:'POST',headers:headers(),body:JSON.stringify({id})});
+    cargarAdminNotificaciones();
+  }
   function pintarVehiculos(lista){
     const cont = $('vehiculos');
     const cat = {moto:'🏍️ Moto',triciclo:'🚲 Triciclo',auto:'🚗 Carro',confort:'🚙 Confort'};
@@ -775,6 +1009,116 @@
     await fetch('admin/tarifas',{method:'POST',headers:headers(),body:JSON.stringify({tipos})});
     alert('Tarifas guardadas'); cargar();
   }
+
+  // ---- Tarifas fijas ----
+  async function cargarTarifasFijas(){
+    try{
+      const rows = await fetch('admin/tarifas-fijas',{headers:headers()}).then(r=>r.json());
+      const tb = $('filasTarifasFijas'); if(!tb) return;
+      tb.innerHTML = (rows||[]).map(t=>`<tr>
+        <td>${esc(t.nombre)}</td>
+        <td>${esc(t.tipo)}</td>
+        <td>${esc(t.oTexto||'')} → ${esc(t.dTexto||'')}</td>
+        <td>${esc(t.vehiculo)}</td>
+        <td><b>$${Number(t.precioUsd||0).toFixed(0)}</b></td>
+        <td>${t.activa? 'Sí':'No'}</td>
+        <td>
+          <button class="btn btn-ghost" onclick='editarTarifaFija(${JSON.stringify(t).replace(/'/g,"&#39;")})'>Editar</button>
+          <button class="btn btn-ghost" onclick="eliminarTarifaFija(${t.id})">🗑</button>
+        </td></tr>`).join('') || '<tr><td colspan="7" class="empty">Sin tarifas fijas</td></tr>';
+    }catch(e){}
+  }
+  function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+  function editarTarifaFija(t){
+    $('tfNombre').value=t.nombre||''; $('tfTipo').value=t.tipo||'aeropuerto';
+    $('tfO').value=t.oTexto||''; $('tfD').value=t.dTexto||'';
+    $('tfVeh').value=t.vehiculo||'auto'; $('tfPrecio').value=t.precioUsd||0;
+    $('tfNombre').dataset.id=t.id;
+  }
+  async function guardarTarifaFija(){
+    const body={
+      id: $('tfNombre').dataset.id? Number($('tfNombre').dataset.id): undefined,
+      nombre: $('tfNombre').value.trim(), tipo: $('tfTipo').value,
+      oTexto: $('tfO').value.trim(), dTexto: $('tfD').value.trim(),
+      vehiculo: $('tfVeh').value, precioUsd: Number($('tfPrecio').value)||0, activa:true,
+    };
+    if(!body.nombre){ alert('Escribe un nombre'); return; }
+    await fetch('admin/tarifas-fijas',{method:'POST',headers:headers(),body:JSON.stringify(body)});
+    delete $('tfNombre').dataset.id;
+    $('tfNombre').value=''; $('tfO').value=''; $('tfD').value=''; $('tfPrecio').value='';
+    alert('Tarifa fija guardada'); cargarTarifasFijas();
+  }
+  async function eliminarTarifaFija(id){
+    if(!confirm('¿Eliminar esta tarifa fija?')) return;
+    await fetch('admin/tarifas-fijas/eliminar',{method:'POST',headers:headers(),body:JSON.stringify({id})});
+    cargarTarifasFijas();
+    cargarSmsGw();
+  }
+
+  // ---- Pasarela SMS ----
+  let smsGwCache = { activa:false, key:'', pendientes:0 };
+  async function cargarSmsGw(){
+    try{
+      smsGwCache = await fetch('admin/smsgw',{headers:headers()}).then(r=>r.json());
+      const inp = $('smsGwKey'); if(inp) inp.value = smsGwCache.key || '(sin clave)';
+      const b = $('btnSmsOnOff'); if(b) b.textContent = smsGwCache.activa ? '⏸ Desactivar' : '▶ Activar';
+      const e = $('smsGwEstado');
+      if(e) e.innerHTML = (smsGwCache.activa ? '<b style="color:#1c7a46">● Activa</b>' : '<b style="color:#b00020">● Inactiva</b>')
+        + ' · SMS pendientes: <b>' + (smsGwCache.pendientes||0) + '</b>';
+    }catch(e){}
+    cargarSmsHistorial();
+  }
+
+  // ---- Historial de SMS ----
+  async function cargarSmsHistorial(){
+    try{
+      const d = await fetch('admin/sms-historial',{headers:headers()}).then(r=>r.json());
+      const t = d.total||{}, h = d.hoy||{};
+      const tile=(v,l,color)=>`<div style="background:#0e2140;border:1px solid var(--stroke);border-radius:14px;padding:14px;text-align:center">
+        <div style="font-size:1.7rem;font-weight:800;color:${color}">${v}</div>
+        <div class="hint" style="margin-top:2px">${l}</div></div>`;
+      const s=$('smsStats');
+      if(s) s.innerHTML = tile(h.enviado||0,'Enviados hoy','#3ddc84')
+        + tile(t.enviado||0,'Enviados (total)','#3ddc84')
+        + tile(t.fallido||0,'Fallidos (total)','#ff6b6b')
+        + tile((t.pendiente||0)+(t.enviando||0),'En cola','#ffd54f');
+      const pd=$('smsPorDia');
+      if(pd){
+        const arr=d.porDia||[];
+        pd.innerHTML = arr.length
+          ? '<table class="fichas"><tr><th>Día</th><th>Enviados</th><th>Fallidos</th><th>Total</th></tr>'
+            + arr.map(r=>`<tr><td><b>${r.dia}</b></td><td>${r.enviado||0}</td><td>${r.fallido||0}</td><td>${r.total||0}</td></tr>`).join('') + '</table>'
+          : '<div class="empty">Sin datos aún.</div>';
+      }
+      const ul=$('smsUltimos');
+      if(ul){
+        const arr=d.ultimos||[];
+        ul.innerHTML = arr.length
+          ? '<table class="fichas"><tr><th>#</th><th>Teléfono</th><th>Estado</th><th>Intentos</th><th>Fecha</th></tr>'
+            + arr.map(r=>{
+                const f = r.creado ? new Date(r.creado).toLocaleString() : '';
+                const pill = r.estado==='enviado'
+                  ? '<span class="pill ok">enviado</span>'
+                  : (r.estado==='fallido'
+                    ? '<span class="pill" style="background:rgba(220,38,38,.16);color:#ff6b6b">fallido</span>'
+                    : `<span class="pill pend">${r.estado||''}</span>`);
+                return `<tr><td>${r.id}</td><td>${r.telefono||''}</td><td>${pill}</td><td>${r.intentos||0}</td><td>${f}</td></tr>`;
+              }).join('') + '</table>'
+          : '<div class="empty">Sin mensajes aún.</div>';
+      }
+    }catch(e){}
+  }
+  async function generarClaveSms(){
+    const r = await fetch('admin/smsgw',{method:'POST',headers:headers(),body:JSON.stringify({activa:smsGwCache.activa, key:'generar'})}).then(r=>r.json());
+    smsGwCache.key = r.key; $('smsGwKey').value = r.key;
+    alert('Clave generada. Pégala en la app del tablet.'); cargarSmsGw();
+  }
+  async function toggleSmsGw(){
+    const activa = !smsGwCache.activa;
+    await fetch('admin/smsgw',{method:'POST',headers:headers(),body:JSON.stringify({activa})});
+    cargarSmsGw();
+  }
+  function descargarSmsGw(){ window.open('api/smsgw/apk','_blank'); }
 
   // Enter en el login
   $('clave').addEventListener('keydown', e=>{ if(e.key==='Enter') entrar(); });

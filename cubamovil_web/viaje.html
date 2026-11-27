@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sigue el viaje — TaxiXpress</title>
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif}
+  #map{position:absolute;inset:0}
+  .bar{position:absolute;left:12px;right:12px;top:12px;z-index:5;background:#fff;border-radius:16px;
+       padding:14px 16px;box-shadow:0 6px 24px rgba(16,38,64,.18)}
+  .bar h1{font-size:1rem;color:#0A1E3C;margin-bottom:2px}
+  .bar .st{font-size:.85rem;color:#1c7a46;font-weight:700}
+  .bar .st.wait{color:#c98f00}
+  .bar .st.done{color:#5d6b80}
+  .row{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:.9rem;color:#16263d}
+  .row .dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+  .foot{position:absolute;left:12px;right:12px;bottom:12px;z-index:5;background:#fff;border-radius:14px;
+        padding:12px 14px;box-shadow:0 6px 24px rgba(16,38,64,.18);font-size:.85rem;color:#5d6b80;text-align:center}
+  .foot b{color:#0A1E3C}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="bar">
+  <h1>TaxiXpress — Sigue el viaje</h1>
+  <div class="st wait" id="estado">Cargando...</div>
+  <div class="row"><span class="dot" style="background:#1565C0"></span><span id="orig">Origen</span></div>
+  <div class="row"><span class="dot" style="background:#D32F2F"></span><span id="dest">Destino</span></div>
+  <div class="row" id="choferRow" style="display:none"><span class="dot" style="background:#2E7D32"></span><span id="chofer"></span></div>
+</div>
+<div class="foot">Actualización en vivo · <b id="hora">—</b></div>
+
+<script>
+  const API = '/api';
+  const partes = location.pathname.split('/').filter(Boolean);
+  const token = partes[partes.length - 1];
+
+  const map = new maplibregl.Map({
+    container: 'map',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
+    center: [-82.3666, 23.1136],
+    zoom: 12,
+    attributionControl: false,
+  });
+
+  let taxiMarker = null, taxiEl = null, yaEnc = false, ultimaRuta = '', ultimoVeh = '';
+  const iconos = { auto: '/assets/veh_auto.png', confort: '/assets/veh_confort.png',
+                   moto: '/assets/veh_moto.png', triciclo: '/assets/veh_triciclo.png' };
+
+  const estadoTxt = {
+    buscando: 'Buscando un chofer...', ofrecido: 'Un chofer se está ofreciendo...',
+    confirmado: 'Tu taxi va en camino', llegado: 'El taxi llegó al punto de recogida',
+    encurso: 'Viaje en curso', terminado: 'Viaje completado', cancelado: 'Viaje cancelado'
+  };
+
+  // Dibuja la ruta (línea amarilla) entre una lista de puntos usando OSRM.
+  async function dibujarRuta(pts) {
+    const key = pts.map(p => p.map(v => v.toFixed(5)).join(',')).join(';');
+    if (key === ultimaRuta) return;
+    ultimaRuta = key;
+    try {
+      const coords = pts.map(p => p[0] + ',' + p[1]).join(';');
+      const url = 'https://router.project-osrm.org/route/v1/driving/' + coords + '?overview=full&geometries=geojson';
+      const r = await fetch(url);
+      const j = await r.json();
+      let linea;
+      if (j.code === 'Ok' && j.routes && j.routes.length) {
+        linea = j.routes[0].geometry;
+      } else {
+        linea = { type: 'LineString', coordinates: pts };
+      }
+      const src = map.getSource('ruta');
+      if (src) { src.setData(linea); }
+      else {
+        map.addSource('ruta', { type: 'geojson', data: linea });
+        map.addLayer({
+          id: 'ruta-linea', type: 'line', source: 'ruta',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-color': '#FFC107', 'line-width': 6, 'line-opacity': 0.95 }
+        });
+      }
+    } catch (_) {
+      const linea = { type: 'LineString', coordinates: pts };
+      const src = map.getSource('ruta');
+      if (src) src.setData(linea);
+    }
+  }
+
+  async function cargar() {
+    try {
+      const r = await fetch(API + '/compartir/' + token);
+      if (!r.ok) { document.getElementById('estado').textContent = 'Enlace no válido o vencido'; return; }
+      const d = await r.json();
+      const st = document.getElementById('estado');
+      st.textContent = estadoTxt[d.status] || d.status;
+      st.className = 'st ' + (d.status === 'terminado' || d.status === 'cancelado' ? 'done' : (d.status === 'buscando' || d.status === 'ofrecido' ? 'wait' : ''));
+      document.getElementById('orig').textContent = d.oDireccion || 'Origen';
+      document.getElementById('dest').textContent = d.dDireccion || 'Destino';
+      document.getElementById('hora').textContent = new Date().toLocaleTimeString();
+
+      const o = [d.oLng, d.oLat], dest = [d.dLng, d.dLat];
+      const viniendo = (d.status === 'confirmado' || d.status === 'ofrecido' || d.status === 'buscando');
+
+      if (d.chofer && d.chofer.lat && d.chofer.lng) {
+        document.getElementById('choferRow').style.display = 'flex';
+        document.getElementById('chofer').textContent = (d.chofer.nombre || 'Chofer') + ' · ' + (d.chofer.carro || '') + ' ' + (d.chofer.chapa || '');
+        const pos = [d.chofer.lng, d.chofer.lat];
+
+        // Ícono de taxi (el mismo PNG que usa la app del cliente).
+        if (!taxiMarker) {
+          taxiEl = document.createElement('img');
+          taxiEl.src = '/assets/taxi_icon.png';
+          taxiEl.style.width = '40px';
+          taxiEl.style.height = '40px';
+          taxiEl.style.display = 'block';
+          taxiEl.style.filter = 'drop-shadow(0 2px 4px rgba(0,0,0,.4))';
+          taxiMarker = new maplibregl.Marker({ element: taxiEl, anchor: 'center' }).setLngLat(pos).addTo(map);
+        } else {
+          taxiMarker.setLngLat(pos);
+        }
+
+        // Línea amarilla desde el taxi: →tú (viniendo) o →destino (en viaje).
+        // Empieza en la posición actual del chofer: se recorta tras él.
+        if (viniendo) dibujarRuta([pos, o]);
+        else dibujarRuta([pos, dest]);
+      } else {
+        // Sin chofer aún: muestra la ruta al destino.
+        dibujarRuta([o, dest]);
+      }
+
+      if (!yaEnc) {
+        const pts = [o, dest];
+        if (d.chofer && d.chofer.lat) pts.push([d.chofer.lng, d.chofer.lat]);
+        const b = pts.reduce((acc, p) => acc.extend(p), new maplibregl.LngLatBounds(pts[0], pts[0]));
+        map.fitBounds(b, { padding: 70, maxZoom: 15 });
+        yaEnc = true;
+      }
+    } catch (e) {
+      document.getElementById('estado').textContent = 'Sin conexión...';
+    }
+  }
+
+  map.on('load', () => { cargar(); setInterval(cargar, 5000); });
+</script>
+</body>
+</html>

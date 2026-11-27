@@ -12,8 +12,15 @@
 <meta property="og:title" content="TaxiXpress — Transporte para Cuba">
 <meta property="og:description" content="Pide tu taxi, sigue a tu chofer en el mapa y paga en efectivo o por transferencia.">
 <meta property="og:url" content="https://taxixpress.solution-webs.com/">
-<meta property="og:image" content="https://taxixpress.solution-webs.com/assets/logo-512.png">
+<meta property="og:image" content="https://taxixpress.solution-webs.com/assets/og-cover.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="TaxiXpress — Transporte para Cuba">
 <meta property="og:locale" content="es_CU">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="TaxiXpress — Transporte para Cuba">
+<meta name="twitter:description" content="Pide tu taxi, sigue a tu chofer en el mapa y paga en efectivo o por transferencia.">
+<meta name="twitter:image" content="https://taxixpress.solution-webs.com/assets/og-cover.jpg">
 <link rel="icon" type="image/png" href="assets/favicon.png">
 <link rel="apple-touch-icon" href="assets/logo-192.png">
 <style>
@@ -91,6 +98,19 @@
     border:1px solid var(--line);background:#fff;color:var(--navy);font-weight:700;transition:.2s}
   .btn-line:hover{border-color:var(--navy)}
 
+  /* ---------- whatsapp ---------- */
+  .wa{display:inline-flex;align-items:center;gap:11px;background:#25D366;color:#fff;
+    padding:11px 20px;border-radius:12px;transition:background .2s;font-weight:700}
+  .wa:hover{background:#1ebe5a;color:#fff}
+  .wa svg{width:24px;height:24px;flex-shrink:0}
+  .wa span{display:flex;flex-direction:column;line-height:1.15}
+  .wa small{font-size:.68rem;opacity:.9;letter-spacing:.02em;font-weight:600}
+  .wa b{font-size:1.02rem;font-weight:800}
+  .wa-band{background:#e9f9ef;border-top:1px solid #cfeedd;border-bottom:1px solid #cfeedd;padding:34px 0}
+  .wa-band .wrap{display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap}
+  .wa-band h3{font-size:1.25rem;margin-bottom:4px}
+  .wa-band p{color:var(--muted);font-size:.96rem;max-width:52ch}
+
   /* ---------- section ---------- */
   section{padding:72px 0}
   .sec-head{max-width:640px;margin-bottom:40px}
@@ -137,13 +157,34 @@
   .faq .a{padding:0 2px 22px;color:var(--muted);font-size:.96rem;max-width:68ch}
 
   /* ---------- download ---------- */
-  .dl{display:grid;grid-template-columns:1fr 1fr;gap:24px}
-  .dlc{border:1px solid var(--line);border-radius:16px;padding:32px 28px;background:#fff}
+  .dl{display:grid;grid-template-columns:1fr 1fr;gap:24px;max-width:820px;margin:0 auto}
+  .dlc{border:1px solid var(--line);border-radius:16px;padding:34px 28px 30px;background:#fff;
+    display:flex;flex-direction:column;align-items:center;text-align:center;transition:box-shadow .2s,transform .2s}
+  .dlc:hover{box-shadow:var(--shadow);transform:translateY(-2px)}
+  .dlc .ic{width:64px;height:64px;border-radius:16px;display:flex;align-items:center;justify-content:center;margin-bottom:16px}
+  .dlc.cliente .ic{background:var(--gold-soft)}
+  .dlc.chofer .ic{background:#eaeef6}
+  .dlc .ic img{width:44px;height:44px;border-radius:10px}
+  .dlc h3{font-size:1.3rem;margin-bottom:8px}
+  .dlc p{color:var(--muted);font-size:.95rem;margin-bottom:24px;min-height:44px;max-width:34ch}
+  .dlc .store{margin-top:auto}
   .dlc .tag{display:inline-block;font-size:.72rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase;
     color:var(--gold-dark);background:var(--gold-soft);padding:5px 11px;border-radius:999px;margin-bottom:14px}
   .dlc.chofer .tag{color:var(--navy);background:#eaeef6}
-  .dlc h3{font-size:1.35rem;margin-bottom:8px}
-  .dlc p{color:var(--muted);font-size:.95rem;margin-bottom:22px;min-height:48px}
+
+  /* ---------- soporte flotante ---------- */
+  .soporte{position:fixed;right:20px;bottom:20px;z-index:80;display:inline-flex;align-items:center;gap:10px;
+    background:#25D366;color:#fff;padding:13px 18px;border-radius:999px;font-weight:700;
+    box-shadow:0 6px 20px rgba(37,211,102,.45);transition:transform .2s,box-shadow .2s}
+  .soporte:hover{transform:translateY(-2px);box-shadow:0 10px 26px rgba(37,211,102,.55);color:#fff}
+  .soporte svg{width:24px;height:24px;flex-shrink:0}
+  .soporte .txt{display:flex;flex-direction:column;line-height:1.1}
+  .soporte small{font-size:.68rem;opacity:.9;font-weight:600}
+  .soporte b{font-size:.92rem;font-weight:800}
+  @media(max-width:560px){
+    .soporte{right:14px;bottom:14px;padding:14px}
+    .soporte .txt{display:none}
+  }
 
   /* ---------- footer ---------- */
   footer.site{background:var(--navy);color:#c3cdda;padding:52px 0 30px;margin-top:8px}
@@ -215,15 +256,10 @@
         <p class="sub">TaxiXpress conecta pasajeros y choferes en Cuba. Elige entre moto, triciclo,
         auto o confort, ve el precio antes de viajar y paga en efectivo o por transferencia.</p>
         <div class="cta-row">
-          <a class="store" href="https://play.google.com/store/apps/details?id=com.solution_webs.taxixpress" target="_blank" rel="noopener">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M4 3.6c0-.8.85-1.3 1.55-.92l11.9 6.9c.7.4.7 1.42 0 1.82l-11.9 6.9c-.7.4-1.55-.1-1.55-.92V3.6z" fill="#f2b203"/>
-            </svg>
-            <span><small>Disponible en</small><b>Google Play</b></span>
-          </a>
+          <a class="btn-line" href="#descargar">Descargar la app</a>
           <a class="btn-line" href="#como">Ver cómo funciona</a>
         </div>
-        <p class="note">¿Conduces? Descarga <a href="#choferes">TaxiXpress Conductores</a>, la app para choferes.</p>
+        <p class="note">¿No tienes la app? <a href="https://chat.whatsapp.com/HRjAG3OPjFOHj0Vm3HbYJb" target="_blank" rel="noopener">Pide tu taxi por el grupo de WhatsApp</a>.</p>
       </div>
       <div class="device">
         <img src="assets/app-cliente.jpg" alt="Aplicación TaxiXpress para pasajeros">
@@ -291,12 +327,7 @@
           <li><svg viewBox="0 0 24 24" fill="none" stroke="#1c7a46" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg><span>Botón de ayuda y emergencia para avisar a los demás choferes.</span></li>
           <li><svg viewBox="0 0 24 24" fill="none" stroke="#1c7a46" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg><span>Control de tus ganancias del día y tu historial de viajes.</span></li>
         </ul>
-        <a class="store" href="https://play.google.com/store/apps/details?id=com.solution_webs.taxixpress_chofer" target="_blank" rel="noopener">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M4 3.6c0-.8.85-1.3 1.55-.92l11.9 6.9c.7.4.7 1.42 0 1.82l-11.9 6.9c-.7.4-1.55-.1-1.55-.92V3.6z" fill="#f2b203"/>
-          </svg>
-          <span><small>Descarga la app de chofer</small><b>Google Play</b></span>
-        </a>
+        <a class="btn-line" href="#descargar">Descargar la app de chofer</a>
       </div>
       <div class="driver-img">
         <img src="assets/chofer.jpg" alt="TaxiXpress Conductores">
@@ -349,30 +380,46 @@
     </div>
   </section>
 
+  <!-- PIDE POR WHATSAPP -->
+  <section class="wa-band">
+    <div class="wrap">
+      <div>
+        <h3>¿No tienes la app? Pide tu taxi por WhatsApp</h3>
+        <p>Únete a nuestro grupo y pide tu taxi ahí mismo, sin descargar nada. Un operador te ayuda a conseguir tu viaje.</p>
+      </div>
+      <a class="wa" href="https://chat.whatsapp.com/HRjAG3OPjFOHj0Vm3HbYJb" target="_blank" rel="noopener">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38c1.45.79 3.08 1.21 4.79 1.21h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2zm0 1.67c2.2 0 4.27.86 5.82 2.42a8.18 8.18 0 012.41 5.82c0 4.54-3.7 8.23-8.24 8.23-1.48 0-2.93-.4-4.2-1.15l-.3-.18-3.11.82.83-3.04-.2-.31a8.19 8.19 0 01-1.26-4.37c0-4.54 3.7-8.24 8.25-8.24zm-2.9 4.2c-.16 0-.42.06-.64.3-.22.24-.84.82-.84 2s.86 2.32.98 2.48c.12.16 1.69 2.58 4.09 3.62.57.25 1.02.39 1.37.5.58.18 1.1.16 1.51.1.46-.07 1.42-.58 1.62-1.14.2-.56.2-1.04.14-1.14-.06-.1-.22-.16-.46-.28-.24-.12-1.42-.7-1.64-.78-.22-.08-.38-.12-.54.12-.16.24-.62.78-.76.94-.14.16-.28.18-.52.06-.24-.12-1.01-.37-1.93-1.19-.71-.63-1.19-1.42-1.33-1.66-.14-.24-.01-.37.11-.49.11-.11.24-.28.36-.42.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.54-1.3-.74-1.78-.19-.47-.39-.4-.54-.41-.14-.01-.3-.01-.46-.01z"/></svg>
+        <span><small>Sin descargar nada</small><b>Unirme al grupo</b></span>
+      </a>
+    </div>
+  </section>
+
   <!-- DESCARGAR -->
   <section id="descargar" class="soft">
     <div class="wrap">
-      <div class="sec-head">
+      <div class="sec-head" style="text-align:center;margin-left:auto;margin-right:auto">
         <div class="label">Descargar</div>
-        <h2>Dos aplicaciones para Android</h2>
-        <p class="lead">Una para pedir viajes y otra para choferes. Ambas se descargan desde Google Play.</p>
+        <h2>Dos aplicaciones, una para cada necesidad</h2>
+        <p class="lead">Descarga la app de pasajeros para pedir viajes, o la de choferes para trabajar. Ambas desde Google Play.</p>
       </div>
       <div class="dl">
         <div class="dlc cliente">
+          <div class="ic"><img src="assets/logo-192.png" alt="TaxiXpress"></div>
           <span class="tag">Pasajeros</span>
           <h3>TaxiXpress</h3>
           <p>Pide tu taxi, sigue a tu chofer en el mapa y paga como prefieras.</p>
           <a class="store" href="https://play.google.com/store/apps/details?id=com.solution_webs.taxixpress" target="_blank" rel="noopener">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 3.6c0-.8.85-1.3 1.55-.92l11.9 6.9c.7.4.7 1.42 0 1.82l-11.9 6.9c-.7.4-1.55-.1-1.55-.92V3.6z" fill="#f2b203"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.6 2.3c-.3.2-.5.6-.5 1.1v17.2c0 .5.2.9.5 1.1l.1.1 9.7-9.7v-.2L3.6 2.3z" fill="#00A0FF"/><path d="M16.5 15.5l-3.1-3.1v-.2l3.1-3.1.1.1 3.7 2.1c1.1.6 1.1 1.6 0 2.2l-3.8 2z" fill="#FFBC00"/><path d="M16.6 15.4L13.4 12 3.6 21.8c.4.4 1 .4 1.7 0l11.3-6.4z" fill="#FF3A44"/><path d="M16.6 8.6L5.3 2.2c-.7-.4-1.3-.4-1.7 0L13.4 12l3.2-3.4z" fill="#00D06B"/></svg>
             <span><small>Disponible en</small><b>Google Play</b></span>
           </a>
         </div>
         <div class="dlc chofer">
+          <div class="ic"><img src="assets/app-chofer.png" alt="TaxiXpress Conductores"></div>
           <span class="tag">Choferes</span>
           <h3>TaxiXpress Conductores</h3>
           <p>Recibe solicitudes, navega al pasajero y controla tus ganancias.</p>
           <a class="store" href="https://play.google.com/store/apps/details?id=com.solution_webs.taxixpress_chofer" target="_blank" rel="noopener">
-            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 3.6c0-.8.85-1.3 1.55-.92l11.9 6.9c.7.4.7 1.42 0 1.82l-11.9 6.9c-.7.4-1.55-.1-1.55-.92V3.6z" fill="#f2b203"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.6 2.3c-.3.2-.5.6-.5 1.1v17.2c0 .5.2.9.5 1.1l.1.1 9.7-9.7v-.2L3.6 2.3z" fill="#00A0FF"/><path d="M16.5 15.5l-3.1-3.1v-.2l3.1-3.1.1.1 3.7 2.1c1.1.6 1.1 1.6 0 2.2l-3.8 2z" fill="#FFBC00"/><path d="M16.6 15.4L13.4 12 3.6 21.8c.4.4 1 .4 1.7 0l11.3-6.4z" fill="#FF3A44"/><path d="M16.6 8.6L5.3 2.2c-.7-.4-1.3-.4-1.7 0L13.4 12l3.2-3.4z" fill="#00D06B"/></svg>
             <span><small>Disponible en</small><b>Google Play</b></span>
           </a>
         </div>
@@ -381,6 +428,12 @@
   </section>
 
 </main>
+
+<!-- SOPORTE FLOTANTE -->
+<a class="soporte" href="https://wa.me/529616712359?text=Hola%2C%20necesito%20soporte%20de%20TaxiXpress" target="_blank" rel="noopener" aria-label="Soporte por WhatsApp">
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38c1.45.79 3.08 1.21 4.79 1.21h.01c5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2zm0 1.67c2.2 0 4.27.86 5.82 2.42a8.18 8.18 0 012.41 5.82c0 4.54-3.7 8.23-8.24 8.23-1.48 0-2.93-.4-4.2-1.15l-.3-.18-3.11.82.83-3.04-.2-.31a8.19 8.19 0 01-1.26-4.37c0-4.54 3.7-8.24 8.25-8.24zm-2.9 4.2c-.16 0-.42.06-.64.3-.22.24-.84.82-.84 2s.86 2.32.98 2.48c.12.16 1.69 2.58 4.09 3.62.57.25 1.02.39 1.37.5.58.18 1.1.16 1.51.1.46-.07 1.42-.58 1.62-1.14.2-.56.2-1.04.14-1.14-.06-.1-.22-.16-.46-.28-.24-.12-1.42-.7-1.64-.78-.22-.08-.38-.12-.54.12-.16.24-.62.78-.76.94-.14.16-.28.18-.52.06-.24-.12-1.01-.37-1.93-1.19-.71-.63-1.19-1.42-1.33-1.66-.14-.24-.01-.37.11-.49.11-.11.24-.28.36-.42.12-.14.16-.24.24-.4.08-.16.04-.3-.02-.42-.06-.12-.54-1.3-.74-1.78-.19-.47-.39-.4-.54-.41-.14-.01-.3-.01-.46-.01z"/></svg>
+  <span class="txt"><small>Soporte</small><b>Escríbenos</b></span>
+</a>
 
 <footer class="site">
   <div class="wrap">
@@ -402,6 +455,7 @@
       <div>
         <h4>Legal y contacto</h4>
         <a href="privacidad.html">Política de privacidad</a>
+        <a href="terminos.html">Términos y condiciones</a>
         <a href="eliminar-cuenta.html">Eliminar mi cuenta</a>
         <a href="mailto:leorrmrval@gmail.com">leorrmrval@gmail.com</a>
       </div>

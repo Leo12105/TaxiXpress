@@ -1,11 +1,1 @@
-import 'package:flutter/services.dart';
-
-class Telefono {
-  static const _canal = MethodChannel('cu.taxicuba/telefono');
-
-  /// Abre el marcador del teléfono con el número dado.
-  static Future<void> llamar(String numero) async {
-    if (numero.trim().isEmpty) return;
-    await _canal.invokeMethod('llamar', {'numero': numero});
-  }
-}
+export 'telefono_io.dart' if (dart.library.js_interop) 'telefono_web.dart';

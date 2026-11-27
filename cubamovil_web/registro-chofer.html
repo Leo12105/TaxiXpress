@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Registro de Chofer — TaxiXpress</title>
+<style>
+  :root{--navy:#0A1E3C;--navy2:#14305C;--gold:#f2b203;--line:#e5e8ee;--muted:#5d6b80}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+       background:#f6f7f9;color:#16263d;line-height:1.5;padding:18px}
+  .wrap{max-width:560px;margin:0 auto}
+  header{background:var(--navy);color:#fff;border-radius:18px;padding:22px;text-align:center;margin-bottom:18px}
+  header h1{font-size:1.4rem;margin-bottom:2px}
+  header p{color:var(--gold);font-weight:600;font-size:.9rem}
+  .card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:14px}
+  .card h2{font-size:1.05rem;color:var(--navy);margin-bottom:12px}
+  label{display:block;font-size:.85rem;color:var(--muted);margin:10px 0 4px;font-weight:600}
+  input,select{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:12px;font-size:1rem;background:#fff}
+  input:focus,select:focus{outline:none;border-color:var(--navy)}
+  .fotos{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px}
+  .fotobox{border:2px dashed #c3ccd8;border-radius:12px;padding:14px;text-align:center;font-size:.8rem;color:var(--muted);cursor:pointer;position:relative}
+  .fotobox.listo{border-style:solid;border-color:#1c7a46;color:#1c7a46;font-weight:600}
+  .fotobox input{display:none}
+  .btn{width:100%;background:var(--gold);color:var(--navy);border:none;border-radius:14px;padding:16px;
+       font-size:1.05rem;font-weight:800;cursor:pointer;margin-top:16px}
+  .btn:disabled{opacity:.6;cursor:default}
+  .msg{padding:14px;border-radius:12px;margin-top:14px;font-weight:600;display:none}
+  .msg.ok{background:#e6f4ea;color:#1c7a46;display:block}
+  .msg.err{background:#fdecea;color:#b00020;display:block}
+  .hint{font-size:.8rem;color:var(--muted);margin-top:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>TaxiXpress Conductores</h1>
+    <p>Regístrate para conducir y ganar</p>
+  </header>
+
+  <form id="f">
+    <div class="card">
+      <h2>Datos personales</h2>
+      <label>Nombre completo *</label>
+      <input name="nombre" required placeholder="Ej: Juan Pérez">
+      <label>Teléfono (+53...) *</label>
+      <input name="telefono" required placeholder="+53 5xxxxxxx" value="+53">
+      <label>Contraseña (mínimo 6) *</label>
+      <input name="clave" type="password" required minlength="6" placeholder="••••••">
+    </div>
+
+    <div class="card">
+      <h2>Datos del vehículo</h2>
+      <label>Tipo de vehículo *</label>
+      <select name="categoria" required>
+        <option value="auto">Auto básico</option>
+        <option value="confort">Confort</option>
+        <option value="moto">Moto</option>
+        <option value="triciclo">Triciclo</option>
+      </select>
+      <label>Marca *</label>
+      <input name="marca" required placeholder="Ej: Hyundai">
+      <label>Modelo *</label>
+      <input name="modelo" required placeholder="Ej: Accent 2015">
+      <label>Color</label>
+      <input name="color" placeholder="Ej: Blanco">
+      <label>Matrícula *</label>
+      <input name="chapa" required placeholder="Ej: B123456">
+    </div>
+
+    <div class="card">
+      <h2>Fotos</h2>
+      <p class="hint">Toca cada cuadro para subir la foto. Que se vean bien y claras.</p>
+      <div class="fotos">
+        <label class="fotobox" id="box-foto_perfil">📷 Foto de perfil<input type="file" name="foto_perfil" accept="image/*"></label>
+        <label class="fotobox" id="box-licencia_frente">📷 Licencia (frente)<input type="file" name="licencia_frente" accept="image/*"></label>
+        <label class="fotobox" id="box-licencia_atras">📷 Licencia (atrás)<input type="file" name="licencia_atras" accept="image/*"></label>
+        <label class="fotobox" id="box-foto_carro">📷 Foto del vehículo<input type="file" name="foto_carro" accept="image/*"></label>
+        <label class="fotobox" id="box-foto_matricula">📷 Foto de la matrícula<input type="file" name="foto_matricula" accept="image/*"></label>
+      </div>
+    </div>
+
+    <button class="btn" id="enviar" type="submit">ENVIAR SOLICITUD</button>
+    <div class="msg" id="msg"></div>
+    <p class="hint" style="text-align:center;margin-top:14px">
+      Al enviar, un administrador revisará tus datos. Cuando te apruebe,
+      descarga la app <b>TaxiXpress Conductores</b> y entra con tu teléfono y contraseña.
+    </p>
+  </form>
+</div>
+
+<script>
+  const API = '/api';
+  const f = document.getElementById('f');
+  const msg = document.getElementById('msg');
+  const btn = document.getElementById('enviar');
+
+  // Marca visual cuando se elige una foto.
+  document.querySelectorAll('.fotobox input').forEach(inp => {
+    inp.addEventListener('change', () => {
+      const box = inp.closest('.fotobox');
+      if (inp.files.length) { box.classList.add('listo'); box.firstChild.textContent = '✔ ' + inp.name.replace('_',' ').replace('foto',''); }
+    });
+  });
+
+  function requeridasFaltan(fd) {
+    const req = ['foto_perfil','licencia_frente','licencia_atras','foto_carro','foto_matricula'];
+    const nombres = {foto_perfil:'foto de perfil', licencia_frente:'licencia (frente)',
+      licencia_atras:'licencia (atrás)', foto_carro:'foto del vehículo', foto_matricula:'foto de la matrícula'};
+    const faltan = req.filter(k => !fd.get(k) || !fd.get(k).name);
+    return faltan.map(k => nombres[k]);
+  }
+
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    msg.className = 'msg'; msg.style.display = 'none';
+    const fd = new FormData(f);
+    const faltan = requeridasFaltan(fd);
+    if (faltan.length) {
+      msg.className = 'msg err'; msg.textContent = 'Falta subir: ' + faltan.join(', '); return;
+    }
+    btn.disabled = true; btn.textContent = 'ENVIANDO...';
+    try {
+      const r = await fetch(API + '/drivers/solicitud', { method: 'POST', body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'No se pudo enviar la solicitud');
+      msg.className = 'msg ok';
+      msg.innerHTML = '✅ ¡Solicitud enviada! Un administrador la revisará. ' +
+        'Cuando te aprueben, descarga la app <b>TaxiXpress Conductores</b> y entra con tu teléfono y contraseña.';
+      f.reset();
+      document.querySelectorAll('.fotobox').forEach(b => b.classList.remove('listo'));
+      window.scrollTo({top:0, behavior:'smooth'});
+    } catch (err) {
+      msg.className = 'msg err'; msg.textContent = 'Error: ' + err.message;
+    }
+    btn.disabled = false; btn.textContent = 'ENVIAR SOLICITUD';
+  });
+</script>
+</body>
+</html>

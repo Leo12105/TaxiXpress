@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:local_auth/local_auth.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'api.dart';
 import 'splash.dart';
 import 'actualizacion.dart';
@@ -33,12 +35,57 @@ class PuertaAdmin extends StatefulWidget {
 class _PuertaAdminState extends State<PuertaAdmin> {
   final claveC = TextEditingController();
   bool cargando = false;
+  bool pidiendoHuella = false;
+  bool hayClaveGuardada = false;
   String? error;
+  final _auth = LocalAuthentication();
+  static const _prefClave = 'admin_clave_guardada';
 
   @override
   void initState() {
     super.initState();
-    ApiAdmin.cargarProvincia().then((_) { if (mounted) setState(() {}); });
+    ApiAdmin.cargarProvincia().then((_) async {
+      if (mounted) setState(() {});
+      await _intentarBiometrico();
+    });
+  }
+
+  Future<void> _intentarBiometrico() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final guardada = prefs.getString(_prefClave);
+      if (mounted) setState(() => hayClaveGuardada = (guardada != null && guardada.isNotEmpty));
+      if (guardada == null || guardada.isEmpty) return; // primera vez: pide la clave
+      bool puede = false;
+      try {
+        puede = await _auth.isDeviceSupported() &&
+            (await _auth.canCheckBiometrics || (await _auth.getAvailableBiometrics()).isNotEmpty);
+      } catch (_) {}
+      if (!puede) return; // sin biométrico: pide la clave (el usuario debe poder entrar)
+      if (!mounted) return;
+      setState(() { pidiendoHuella = true; error = null; });
+      bool ok = false;
+      try {
+        ok = await _auth.authenticate(
+          localizedReason: 'Desbloquea TaxiXpress Admin',
+          options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true, useErrorDialogs: true),
+        );
+      } catch (_) { ok = false; }
+      if (!mounted) return;
+      setState(() => pidiendoHuella = false);
+      if (ok) {
+        final valida = await ApiAdmin.validar(guardada);
+        if (!mounted) return;
+        if (valida) {
+          ServicioAdmin.iniciar(guardada, ApiAdmin.base);
+          Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => const PanelAdmin()));
+        } else {
+          setState(() => error = 'Sesión expirada, escribe la clave');
+        }
+      }
+    } catch (_) {
+      if (mounted) setState(() => pidiendoHuella = false);
+    }
   }
 
   Future<void> entrar() async {
@@ -47,10 +94,13 @@ class _PuertaAdminState extends State<PuertaAdmin> {
       return;
     }
     setState(() { cargando = true; error = null; });
-    final ok = await ApiAdmin.validar(claveC.text.trim());
+    final k = claveC.text.trim();
+    final ok = await ApiAdmin.validar(k);
     if (!mounted) return;
     if (ok) {
-      ServicioAdmin.iniciar(claveC.text.trim(), ApiAdmin.base);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefClave, k);
+      ServicioAdmin.iniciar(k, ApiAdmin.base);
       Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const PanelAdmin()));
     } else {
@@ -108,6 +158,23 @@ class _PuertaAdminState extends State<PuertaAdmin> {
               if (error != null) ...[
                 const SizedBox(height: 12),
                 Text(error!, style: const TextStyle(color: Color(0xFFFF8A8A))),
+              ],
+              if (pidiendoHuella) ...[
+                const SizedBox(height: 16),
+                const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: gold)),
+                  SizedBox(width: 10),
+                  Text('Esperando huella…', style: TextStyle(color: Colors.white70)),
+                ]),
+              ] else if (hayClaveGuardada) ...[
+                const SizedBox(height: 14),
+                SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(foregroundColor: gold, side: const BorderSide(color: gold),
+                      padding: const EdgeInsets.all(14),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                  onPressed: _intentarBiometrico,
+                  icon: const Icon(Icons.fingerprint),
+                  label: const Text('DESBLOQUEAR CON HUELLA', style: TextStyle(fontWeight: FontWeight.bold)))),
               ],
               const SizedBox(height: 18),
               SizedBox(width: double.infinity, child: ElevatedButton(
@@ -208,9 +275,14 @@ class _PanelAdminState extends State<PanelAdmin> {
           ),
           IconButton(
             icon: const Icon(Icons.logout),
-            onPressed: () {
+            onPressed: () async {
               ServicioAdmin.detener();
               ApiAdmin.clave = null;
+              try {
+                final p = await SharedPreferences.getInstance();
+                await p.remove('admin_clave_guardada');
+              } catch (_) {}
+              if (!mounted) return;
               Navigator.of(context).pushReplacement(
                   MaterialPageRoute(builder: (_) => const PuertaAdmin()));
             },
@@ -219,7 +291,7 @@ class _PanelAdminState extends State<PanelAdmin> {
       ),
       body: IndexedStack(
         index: tab,
-        children: const [TabChoferes(), TabVehiculos(), TabTarifas(), TabViajes(), TabComisiones(), TabOperadores()],
+        children: const [TabChoferes(), TabVehiculos(), TabTarifas(), TabViajes(), TabComisiones(), TabNotificaciones(), TabOperadores()],
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
@@ -231,6 +303,7 @@ class _PanelAdminState extends State<PanelAdmin> {
           const NavigationDestination(icon: Icon(Icons.price_change_outlined), selectedIcon: Icon(Icons.price_change), label: 'Tarifas'),
           const NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Viajes'),
           _dest(Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Comisiones', pendRecargas),
+          _dest(Icons.campaign_outlined, Icons.campaign, 'Avisos', 0),
           const NavigationDestination(icon: Icon(Icons.support_agent), label: 'Operadores'),
         ],
       ),
@@ -426,20 +499,56 @@ class _TabChoferesState extends State<TabChoferes> {
 
   Future<void> _rechazar(Map<String, dynamic> d) async {
     final motivoC = TextEditingController();
-    final motivo = await showDialog<String>(context: context, builder: (_) => AlertDialog(
-      title: const Text('Rechazar solicitud'),
-      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Escribe el motivo para ${d['nombre']} (le llegará en la notificación):'),
-        const SizedBox(height: 10),
-        TextField(controller: motivoC, maxLines: 3,
-          decoration: const InputDecoration(hintText: 'Ej.: La foto de la matrícula no se lee bien', border: OutlineInputBorder())),
-      ]),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
-        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
-          onPressed: () => Navigator.pop(context, motivoC.text.trim()), child: const Text('Rechazar')),
-      ]));
-    if (motivo != null) _accion(ApiAdmin.rechazar(d['id'].toString(), motivo: motivo));
+    final campos = <String, bool>{
+      'foto_perfil': false, 'licencia_frente': false, 'licencia_atras': false,
+      'foto_carro': false, 'foto_matricula': false,
+      'nombre': false, 'marca': false, 'modelo': false, 'chapa': false, 'color': false,
+    };
+    final labels = <String, String>{
+      'foto_perfil': '📷 Foto de perfil', 'licencia_frente': '🪪 Licencia (frente)',
+      'licencia_atras': '🪪 Licencia (atrás)', 'foto_carro': '🚗 Foto del vehículo',
+      'foto_matricula': '🔖 Foto de la matrícula', 'nombre': '👤 Nombre',
+      'marca': '🏷️ Marca', 'modelo': '🏷️ Modelo', 'chapa': '🔖 Matrícula', 'color': '🎨 Color',
+    };
+    final seleccion = await showDialog<List<String>?>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setSt) => AlertDialog(
+        title: Text('Rechazar a ${d['nombre']}'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Selecciona qué debe corregir:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+          const SizedBox(height: 6),
+          ...campos.entries.map((e) => CheckboxListTile(
+            value: e.value,
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(labels[e.key]!, style: const TextStyle(fontSize: 14)),
+            onChanged: (v) => setSt(() => campos[e.key] = v ?? false),
+          )),
+          const SizedBox(height: 8),
+          const Text('Motivo adicional (opcional):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+          const SizedBox(height: 6),
+          TextField(controller: motivoC, maxLines: 2,
+            decoration: const InputDecoration(hintText: 'Ej.: La foto no se lee bien', border: OutlineInputBorder())),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+          ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () {
+              final sel = campos.entries.where((e) => e.value).map((e) => e.key).toList();
+              Navigator.pop(ctx, sel);
+            },
+            child: const Text('Rechazar')),
+        ],
+      )));
+    if (seleccion == null) return; // cancelado
+    final sel = seleccion.where((c) => campos[c] == true).toList();
+    if (sel.isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Selecciona al menos un campo'))); return; }
+    final motivo = motivoC.text.trim();
+    // 1 campo → reenvío parcial; varios → se listan en el motivo
+    final campo = sel.length == 1 ? sel[0] : null;
+    final motivoFinal = sel.length > 1
+      ? 'Corrige: ${sel.map((c) => labels[c]).join(', ')}. $motivo'
+      : motivo;
+    _accion(ApiAdmin.rechazar(d['id'].toString(), motivo: motivoFinal, campo: campo));
   }
 
   Future<void> _eliminar(Map<String, dynamic> d) async {
@@ -672,8 +781,52 @@ class _TabTarifasState extends State<TabTarifas> {
   String? error;
   bool guardando = false;
 
+  // Tarifas fijas
+  List<Map<String, dynamic>> fijas = [];
+  final tfNombre = TextEditingController();
+  final tfO = TextEditingController();
+  final tfD = TextEditingController();
+  final tfPrecio = TextEditingController();
+  String tfTipo = 'aeropuerto';
+  String tfVeh = 'auto';
+
   @override
-  void initState() { super.initState(); _cargar(); }
+  void initState() { super.initState(); _cargar(); _cargarFijas(); }
+
+  Future<void> _cargarFijas() async {
+    try {
+      final f = await ApiAdmin.tarifasFijas();
+      if (mounted) setState(() => fijas = f);
+    } catch (_) {}
+  }
+
+  Future<void> _guardarFija() async {
+    if (tfNombre.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Escribe un nombre')));
+      return;
+    }
+    try {
+      await ApiAdmin.guardarTarifaFija({
+        'nombre': tfNombre.text.trim(),
+        'tipo': tfTipo,
+        'oTexto': tfO.text.trim(),
+        'dTexto': tfD.text.trim(),
+        'vehiculo': tfVeh,
+        'precioUsd': double.tryParse(tfPrecio.text) ?? 0,
+        'activa': true,
+      });
+      tfNombre.clear(); tfO.clear(); tfD.clear(); tfPrecio.clear();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tarifa fija guardada')));
+      _cargarFijas();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
+    }
+  }
+
+  Future<void> _eliminarFija(int id) async {
+    await ApiAdmin.eliminarTarifaFija(id);
+    _cargarFijas();
+  }
 
   Future<void> _cargar() async {
     try {
@@ -764,6 +917,73 @@ class _TabTarifasState extends State<TabTarifas> {
             icon: guardando ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.save),
             label: const Text('GUARDAR TARIFAS', style: TextStyle(fontWeight: FontWeight.bold)),
           )),
+          const Divider(height: 40),
+          // ---------- TARIFAS FIJAS ----------
+          const Text('Tarifas fijas (aeropuerto, interprovincial)',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: navy)),
+          const SizedBox(height: 4),
+          const Text('Precio FIJO en USD (no por km). El cliente las ve y pide el viaje con ese precio.',
+              style: TextStyle(color: Colors.grey)),
+          const SizedBox(height: 14),
+          TextField(controller: tfNombre, decoration: const InputDecoration(
+              labelText: 'Nombre (ej: Aeropuerto — llevar)', border: OutlineInputBorder())),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(child: DropdownButtonFormField<String>(
+              value: tfTipo,
+              decoration: const InputDecoration(labelText: 'Tipo', border: OutlineInputBorder()),
+              items: const [
+                DropdownMenuItem(value: 'aeropuerto', child: Text('Aeropuerto')),
+                DropdownMenuItem(value: 'interprovincial', child: Text('Interprovincial')),
+                DropdownMenuItem(value: 'otro', child: Text('Otro')),
+              ],
+              onChanged: (v) => setState(() => tfTipo = v ?? 'aeropuerto'))),
+            const SizedBox(width: 10),
+            Expanded(child: DropdownButtonFormField<String>(
+              value: tfVeh,
+              decoration: const InputDecoration(labelText: 'Vehículo', border: OutlineInputBorder()),
+              items: const [
+                DropdownMenuItem(value: 'auto', child: Text('Auto básico')),
+                DropdownMenuItem(value: 'confort', child: Text('Confort')),
+                DropdownMenuItem(value: 'moto', child: Text('Moto')),
+                DropdownMenuItem(value: 'triciclo', child: Text('Triciclo')),
+              ],
+              onChanged: (v) => setState(() => tfVeh = v ?? 'auto'))),
+          ]),
+          const SizedBox(height: 10),
+          TextField(controller: tfO, decoration: const InputDecoration(
+              labelText: 'Origen (texto, ej: La Habana)', border: OutlineInputBorder())),
+          const SizedBox(height: 10),
+          TextField(controller: tfD, decoration: const InputDecoration(
+              labelText: 'Destino (texto, ej: Aeropuerto José Martí)', border: OutlineInputBorder())),
+          const SizedBox(height: 10),
+          TextField(controller: tfPrecio, keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Precio en USD (ej: 35)', border: OutlineInputBorder())),
+          const SizedBox(height: 14),
+          SizedBox(width: double.infinity, child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(backgroundColor: navy, foregroundColor: Colors.white, padding: const EdgeInsets.all(14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+            onPressed: _guardarFija,
+            icon: const Icon(Icons.add),
+            label: const Text('AÑADIR TARIFA FIJA', style: TextStyle(fontWeight: FontWeight.bold)),
+          )),
+          const SizedBox(height: 18),
+          ...fijas.map((t) => Card(
+            margin: const EdgeInsets.only(bottom: 10),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            child: ListTile(
+              leading: CircleAvatar(backgroundColor: gold, child: Text('\$${((t['precioUsd'] as num?)?.toInt() ?? 0)}',
+                  style: const TextStyle(color: navy, fontWeight: FontWeight.bold, fontSize: 13))),
+              title: Text('${t['nombre']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text('${t['oTexto'] ?? ''} → ${t['dTexto'] ?? ''}\n${t['tipo']} · ${t['vehiculo']}'),
+              isThreeLine: true,
+              trailing: IconButton(icon: const Icon(Icons.delete, color: Colors.red),
+                  onPressed: () => _eliminarFija((t['id'] as num).toInt())),
+            ),
+          )),
+          if (fijas.isEmpty)
+            const Text('No hay tarifas fijas todavía.', style: TextStyle(color: Colors.grey)),
+          const SizedBox(height: 30),
         ],
       ),
     );
@@ -875,6 +1095,8 @@ class TabComisiones extends StatefulWidget {
 class _TabComisionesState extends State<TabComisiones> {
   Map<String, dynamic>? cfg;
   List<Map<String, dynamic>>? recargas;
+  List<Map<String, dynamic>>? smsPend;
+  List<Map<String, dynamic>>? clientesPend;
   List<Map<String, dynamic>>? saldos;
   String? error;
   bool guardando = false;
@@ -901,11 +1123,13 @@ class _TabComisionesState extends State<TabComisiones> {
     try {
       final c = await ApiAdmin.comision();
       final r = await ApiAdmin.recargas();
+      final sm = await ApiAdmin.recargasSmsPend();
+      final cli = await ApiAdmin.recargasCliente();
       final s = await ApiAdmin.saldos();
       final w = primeraCarga ? await ApiAdmin.whatsapp() : '';
       if (!mounted) return;
       setState(() {
-        cfg = c; recargas = r; saldos = s; error = null;
+        cfg = c; recargas = r; smsPend = sm; clientesPend = cli; saldos = s; error = null;
         if (primeraCarga) {
           primeraCarga = false;
           porcC.text = '${c['comision_porc']}';
@@ -922,6 +1146,56 @@ class _TabComisionesState extends State<TabComisiones> {
     } catch (e) {
       if (mounted) setState(() => error = '$e');
     }
+  }
+
+  Future<void> _acreditarSms(Map<String, dynamic> r) async {
+    final telC = TextEditingController(text: '${r['telefono'] ?? ''}');
+    final montoC = TextEditingController(text: '${(r['monto'] as num?)?.toStringAsFixed(0) ?? 0}');
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Acreditar recarga SMS'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: telC, keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(labelText: 'Teléfono (cliente o chofer)', border: OutlineInputBorder())),
+        const SizedBox(height: 10),
+        TextField(controller: montoC, keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'Monto (CUP)', border: OutlineInputBorder())),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Acreditar')),
+      ],
+    ));
+    if (ok != true) return;
+    final err = await ApiAdmin.aprobarRecargaSms(
+        id: (r['id'] as num).toInt(),
+        telefono: telC.text.replaceAll(RegExp(r'\D'), ''),
+        monto: num.tryParse(montoC.text.trim()) ?? 0);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? 'Saldo acreditado')));
+    if (err == null) _cargar();
+  }
+
+  Future<void> _acreditarRecargaCliente(Map<String, dynamic> r) async {
+    final montoC = TextEditingController(text: '${(r['monto'] as num?)?.toStringAsFixed(0) ?? 0}');
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Acreditar recarga de cliente'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text('Cliente: ${r['clienteNombre'] ?? r['userId']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+        const SizedBox(height: 10),
+        TextField(controller: montoC, keyboardType: TextInputType.number,
+          decoration: const InputDecoration(labelText: 'Monto (CUP)', border: OutlineInputBorder())),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Acreditar')),
+      ],
+    ));
+    if (ok != true) return;
+    final err = await ApiAdmin.aprobarRecargaCliente(
+        id: (r['id'] as num).toInt(), monto: num.tryParse(montoC.text.trim()) ?? 0);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err ?? 'Saldo acreditado')));
+    if (err == null) _cargar();
   }
 
   Future<void> _guardar() async {
@@ -1009,7 +1283,9 @@ class _TabComisionesState extends State<TabComisiones> {
           const Text('No hay recargas pendientes.', style: TextStyle(color: Colors.grey))
         else
           ...pend.map((r) {
-            final comp = urlFoto(r['comprobante']?.toString());
+            final compRaw = r['comprobante']?.toString() ?? '';
+            final esFoto = compRaw.startsWith('/fotos/') || compRaw.startsWith('http');
+            final comp = esFoto ? urlFoto(compRaw) : '';
             return Card(
               margin: const EdgeInsets.only(bottom: 12),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -1017,10 +1293,14 @@ class _TabComisionesState extends State<TabComisiones> {
                 Text('${r['driverNombre'] ?? r['driverId']}', style: const TextStyle(fontWeight: FontWeight.bold, color: navy)),
                 Text('${(r['monto'] as num?)?.toStringAsFixed(0)} CUP · ${r['driverTelefono'] ?? ''}', style: const TextStyle(color: Colors.grey)),
                 const SizedBox(height: 8),
-                if (comp.isNotEmpty)
+                if (esFoto && comp.isNotEmpty)
                   ClipRRect(borderRadius: BorderRadius.circular(10),
                     child: Image.network(comp, height: 160, width: double.infinity, fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const SizedBox(height: 40))),
+                      errorBuilder: (_, __, ___) => const SizedBox(height: 40)))
+                else if (compRaw.isNotEmpty)
+                  Container(width: double.infinity, padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(10)),
+                    child: Text(compRaw, style: const TextStyle(fontSize: 12.5))),
                 const SizedBox(height: 10),
                 Row(children: [
                   Expanded(child: ElevatedButton.icon(
@@ -1031,6 +1311,84 @@ class _TabComisionesState extends State<TabComisiones> {
                   Expanded(child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
                     onPressed: () async { await ApiAdmin.rechazarRecarga((r['id'] as num).toInt()); _cargar(); },
+                    icon: const Icon(Icons.close, size: 18), label: const Text('Rechazar'))),
+                ]),
+              ])),
+            );
+          }),
+        const Divider(height: 36),
+        const Text('Avisos de transferencia sin casar', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: navy)),
+        const SizedBox(height: 4),
+        const Text('Avisos recibidos que aún no tienen una solicitud que coincida.',
+            style: TextStyle(color: Colors.grey, fontSize: 12)),
+        const SizedBox(height: 8),
+        if ((smsPend ?? []).isEmpty)
+          const Text('No hay recargas SMS por revisar.', style: TextStyle(color: Colors.grey))
+        else
+          ...smsPend!.map((r) {
+            final id = (r['id'] as num).toInt();
+            return Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  const Icon(Icons.sms, size: 18, color: navy),
+                  const SizedBox(width: 6),
+                  Text('${r['telefono'] ?? '¿?'} · ${(r['monto'] as num?)?.toStringAsFixed(0) ?? 0} CUP',
+                      style: const TextStyle(fontWeight: FontWeight.bold, color: navy)),
+                ]),
+                const SizedBox(height: 4),
+                Text('${r['motivo'] ?? ''}', style: const TextStyle(color: Colors.orange, fontSize: 12, fontWeight: FontWeight.w600)),
+                if ((r['texto'] ?? '').toString().isNotEmpty)
+                  Padding(padding: const EdgeInsets.only(top: 6),
+                    child: Text('${r['texto']}', style: const TextStyle(color: Colors.black54, fontSize: 12))),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+                    onPressed: () => _acreditarSms(r),
+                    icon: const Icon(Icons.check, size: 18), label: const Text('Acreditar'))),
+                  const SizedBox(width: 8),
+                  Expanded(child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
+                    onPressed: () async { await ApiAdmin.rechazarRecargaSms(id); _cargar(); },
+                    icon: const Icon(Icons.close, size: 18), label: const Text('Rechazar'))),
+                ]),
+              ])),
+            );
+          }),
+        const Divider(height: 36),
+        const Text('Recargas de clientes por revisar', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: navy)),
+        const SizedBox(height: 4),
+        const Text('Clientes que pegaron su comprobante. Revisa y acredita el monto.',
+            style: TextStyle(color: Colors.grey, fontSize: 12)),
+        const SizedBox(height: 8),
+        if ((clientesPend ?? []).where((x) => x['estado'] == 'pendiente').isEmpty)
+          const Text('No hay recargas de clientes por revisar.', style: TextStyle(color: Colors.grey))
+        else
+          ...clientesPend!.where((x) => x['estado'] == 'pendiente').map((r) {
+            final id = (r['id'] as num).toInt();
+            return Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${r['clienteNombre'] ?? r['userId']}', style: const TextStyle(fontWeight: FontWeight.bold, color: navy)),
+                Text('${(r['monto'] as num?)?.toStringAsFixed(0) ?? 0} CUP · ${r['telefono'] ?? ''}', style: const TextStyle(color: Colors.grey)),
+                if ((r['comprobante'] ?? '').toString().isNotEmpty)
+                  Padding(padding: const EdgeInsets.only(top: 6),
+                    child: Container(width: double.infinity, padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(10)),
+                      child: Text('${r['comprobante']}', style: const TextStyle(fontSize: 12.5)))),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+                    onPressed: () => _acreditarRecargaCliente(r),
+                    icon: const Icon(Icons.check, size: 18), label: const Text('Acreditar'))),
+                  const SizedBox(width: 8),
+                  Expanded(child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(foregroundColor: Colors.red, side: const BorderSide(color: Colors.red)),
+                    onPressed: () async { await ApiAdmin.rechazarRecargaCliente(id); _cargar(); },
                     icon: const Icon(Icons.close, size: 18), label: const Text('Rechazar'))),
                 ]),
               ])),
@@ -1222,6 +1580,89 @@ class _TabOperadoresState extends State<TabOperadores> {
           label: const Text('Nuevo operador'),
         ),
       ),
+    ]);
+  }
+}
+
+// ==================== NOTIFICACIONES (admin) ====================
+class TabNotificaciones extends StatefulWidget {
+  const TabNotificaciones({super.key});
+  @override
+  State<TabNotificaciones> createState() => _TabNotificacionesState();
+}
+
+class _TabNotificacionesState extends State<TabNotificaciones> {
+  final tituloC = TextEditingController();
+  final mensajeC = TextEditingController();
+  List<Map<String, dynamic>>? lista;
+  bool enviando = false;
+
+  @override
+  void initState() { super.initState(); _cargar(); }
+
+  Future<void> _cargar() async {
+    try {
+      final r = await ApiAdmin.notificaciones();
+      if (mounted) setState(() => lista = r);
+    } catch (_) {
+      if (mounted) setState(() => lista = []);
+    }
+  }
+
+  void _msg(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
+
+  Future<void> _enviar() async {
+    final titulo = tituloC.text.trim();
+    final mensaje = mensajeC.text.trim();
+    if (titulo.isEmpty && mensaje.isEmpty) { _msg('Escribe un título o un mensaje'); return; }
+    setState(() => enviando = true);
+    try {
+      await ApiAdmin.enviarNotificacion(titulo: titulo, mensaje: mensaje);
+      tituloC.clear(); mensajeC.clear();
+      if (mounted) _msg('✅ Enviada a los choferes');
+      _cargar();
+    } catch (e) {
+      if (mounted) _msg('Error: $e');
+    }
+    if (mounted) setState(() => enviando = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      const Text('Enviar notificación', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: navy)),
+      const SizedBox(height: 4),
+      const Text('Les llega a todos los choferes (campanita 🔔).', style: TextStyle(color: Colors.grey, fontSize: 12.5)),
+      const SizedBox(height: 12),
+      TextField(controller: tituloC, decoration: const InputDecoration(labelText: 'Título', border: OutlineInputBorder())),
+      const SizedBox(height: 10),
+      TextField(controller: mensajeC, maxLines: 3, decoration: const InputDecoration(labelText: 'Mensaje', border: OutlineInputBorder())),
+      const SizedBox(height: 12),
+      SizedBox(width: double.infinity, child: ElevatedButton.icon(
+        style: ElevatedButton.styleFrom(backgroundColor: gold, foregroundColor: navy, padding: const EdgeInsets.all(14)),
+        onPressed: enviando ? null : _enviar,
+        icon: enviando ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.campaign),
+        label: const Text('ENVIAR A LOS CHOFERES', style: TextStyle(fontWeight: FontWeight.bold)))),
+      const Divider(height: 36),
+      const Text('Enviadas', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: navy)),
+      const SizedBox(height: 8),
+      if (lista == null)
+        const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()))
+      else if (lista!.isEmpty)
+        const Text('No has enviado notificaciones.', style: TextStyle(color: Colors.grey))
+      else
+        ...lista!.map((n) => Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          child: ListTile(
+            leading: const Icon(Icons.notifications, color: navy),
+            title: Text('${n['titulo'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: Text('${n['mensaje'] ?? ''}'),
+            trailing: IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red),
+                tooltip: 'Eliminar',
+                onPressed: () async { await ApiAdmin.eliminarNotificacion((n['id'] as num).toInt()); _cargar(); }),
+          ),
+        )),
     ]);
   }
 }

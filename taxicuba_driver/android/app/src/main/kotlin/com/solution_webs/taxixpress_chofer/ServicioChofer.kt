@@ -62,16 +62,16 @@ class ServicioChofer : Service() {
     private var token: String? = null
     private var base: String? = null
     private val notificados = HashSet<String>()
+    private val notificadosReserva = HashSet<String>()
     private val vistosAyuda = HashSet<Long>()
 
     // Ubicación (para seguir reportando al backend aunque la app esté cerrada)
     @Volatile private var ultimaUbic: Location? = null
-    private var lm: LocationManager? = null
-    private val oyenteUbic = object : LocationListener {
-        override fun onLocationChanged(l: Location) { ultimaUbic = l }
-        override fun onStatusChanged(p: String?, e: Int, x: Bundle?) {}
-        override fun onProviderEnabled(p: String) {}
-        override fun onProviderDisabled(p: String) {}
+    private var fused: com.google.android.gms.location.FusedLocationProviderClient? = null
+    private val oyenteUbic = object : com.google.android.gms.location.LocationCallback() {
+        override fun onLocationResult(result: com.google.android.gms.location.LocationResult) {
+            result.lastLocation?.let { ultimaUbic = it }
+        }
     }
 
     // Burbuja flotante
@@ -94,28 +94,65 @@ class ServicioChofer : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        // IMPORTANTE: llamar a startForeground() lo ANTES posible.
+        // Android mata el proceso con ForegroundServiceDidNotStartInTimeException
+        // si tarda más de 5 segundos desde startForegroundService().
         crearCanales()
+        var arrancado = false
+        // 1) Intento con ubicación + specialUse.
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(ID_ACTIVO, notifActivo(),
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+                        or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(ID_ACTIVO, notifActivo())
+            }
+            arrancado = true
+        } catch (_: Exception) {}
+        // 2) Si falló (p. ej. sin permiso de ubicación todavía), arranca igual como
+        //    'specialUse' para que la burbuja y los avisos de viaje funcionen.
+        if (!arrancado) {
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(ID_ACTIVO, notifActivo(),
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                } else {
+                    startForeground(ID_ACTIVO, notifActivo())
+                }
+                arrancado = true
+            } catch (_: Exception) {}
+        }
+        if (!arrancado) { stopSelf(); return }
         // Recupera la sesión guardada: así el servicio sigue funcionando
         // aunque Android reinicie el proceso con la app cerrada.
         token = prefs().getString("token", null)
         base = prefs().getString("base", null)
-        try {
-            startForeground(ID_ACTIVO, notifActivo())
-        } catch (_: Exception) {
-            try { startForeground(ID_ACTIVO, notifActivo()) } catch (_: Exception) {}
-        }
         activo = true
         instancia = this
-        iniciarUbicacion()
+        // Si la app está en pantalla cuando arranca el servicio, limpia el
+        // "oculta": la burbuja debe volver a mostrarse al cerrar la app.
+        if (MainActivity.enPrimerPlano) prefs().edit().remove("burbuja_oculta").apply()
+        // El resto (GPS y burbuja) va diferido para no retrasar startForeground.
+        handler.postDelayed({
+            iniciarUbicacion()
+            if (!MainActivity.enPrimerPlano &&
+                prefs().getString("burbuja_oculta", "0") != "1") crearBurbuja()
+        }, 300)
     }
 
     // Empieza a escuchar el GPS para reenviarlo al backend en segundo plano.
     private fun iniciarUbicacion() {
         try {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
-            lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            try { lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 5000L, 0f, oyenteUbic, Looper.getMainLooper()) } catch (_: Exception) {}
-            try { lm?.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000L, 0f, oyenteUbic, Looper.getMainLooper()) } catch (_: Exception) {}
+            if (fused == null) fused = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this)
+            val req = com.google.android.gms.location.LocationRequest
+                .Builder(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, 5000L)
+                .setMinUpdateIntervalMillis(3000L)
+                .build()
+            fused?.requestLocationUpdates(req, oyenteUbic, Looper.getMainLooper())
+            // Última conocida de inmediato.
+            fused?.lastLocation?.addOnSuccessListener { if (it != null) ultimaUbic = it }
         } catch (_: Exception) {}
     }
 
@@ -160,16 +197,19 @@ class ServicioChofer : Service() {
                 prefs().edit().putString("base", it).apply()
             }
         }
-        handler.removeCallbacksAndMessages(null)
+        // Reprograma SOLO el poll (no borrar toda la cola del handler,
+        // que incluiría la burbuja y otras tareas pendientes).
+        handler.removeCallbacks(poll)
         handler.postDelayed(poll, 3000)
         return START_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Al cerrar la app desde "recientes", reprograma la revisión para
-        // seguir avisando de viajes nuevos.
-        handler.removeCallbacksAndMessages(null)
+        // Al cerrar la app desde "recientes", mantén viva la revisión de
+        // viajes y muestra la burbuja.
+        handler.removeCallbacks(poll)
         handler.postDelayed(poll, 2000)
+        if (burbuja == null && prefs().getString("burbuja_oculta", "0") != "1") crearBurbuja()
         super.onTaskRemoved(rootIntent)
     }
 
@@ -177,10 +217,65 @@ class ServicioChofer : Service() {
         override fun run() {
             revisarEstado()
             revisar()
+            revisarReservas()
             revisarAyudas()
             reportarUbicacion()
             handler.postDelayed(this, 10000)
         }
+    }
+
+    // Avisa de reservas nuevas de la categoría del chofer.
+    private fun revisarReservas() {
+        val t = token ?: return
+        val b = base ?: return
+        exec.execute {
+            try {
+                val url = URL("$b/reservas/disponibles")
+                val c = url.openConnection() as HttpURLConnection
+                c.setRequestProperty("Authorization", "Bearer $t")
+                c.connectTimeout = 8000
+                c.readTimeout = 8000
+                if (c.responseCode == 200) {
+                    val txt = c.inputStream.bufferedReader().use { it.readText() }
+                    val arr = JSONArray(txt)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val id = o.getInt("id").toString()
+                        if (MainActivity.enPrimerPlano) continue
+                        if (notificadosReserva.add(id)) {
+                            val fecha = o.optString("fecha", "")
+                            val hora = o.optString("hora", "")
+                            notificarReserva(id, "📅 Reserva disponible",
+                                "$fecha $hora · ${o.optString("oDireccion", "origen")} → ${o.optString("dDireccion", "destino")}")
+                            mostrarPunto(true)
+                        }
+                    }
+                }
+                c.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun notificarReserva(id: String, titulo: String, texto: String) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(this, ("r" + id).hashCode(), intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val n = NotificationCompat.Builder(this, CANAL_VIAJES)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(titulo)
+            .setContentText(texto)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(texto))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setAutoCancel(true)
+            .setVibrate(longArrayOf(0, 600, 300, 600))
+            .setContentIntent(pi)
+            .build()
+        nm.notify(("r" + id).hashCode(), n)
     }
 
     // Avisa al chofer cuando el admin lo aprueba o lo rechaza.
@@ -320,6 +415,7 @@ class ServicioChofer : Service() {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
 
     private fun crearBurbuja() {
+        android.util.Log.d("TXBURBUJA", "crearBurbuja: burbuja=$burbuja puedeFlotar=${puedeFlotar()} oculta=${prefs().getString("burbuja_oculta", "0")}")
         if (burbuja != null || !puedeFlotar()) return
         // Si el chofer la quitó (arrastró a la X), no la volvemos a poner
         // hasta que vuelva a abrir la app.
@@ -379,28 +475,42 @@ class ServicioChofer : Service() {
                         toqueX = e.rawX
                         toqueY = e.rawY
                         movido = false
-                        // Si mantiene pulsado, aparece la X para borrar.
-                        handler.postDelayed(pulsaLargo, 500)
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        val dx = (e.rawX - toqueX).toInt()
-                        val dy = (e.rawY - toqueY).toInt()
-                        if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+                        val dx = e.rawX - toqueX
+                        val dy = e.rawY - toqueY
+                        // Solo es "arrastre" si supera un umbral; si no, es un toque.
+                        if (!movido && (abs(dx) > dp(12) || abs(dy) > dp(12))) {
                             movido = true
-                            handler.removeCallbacks(pulsaLargo)
+                            mostrarBorrar()
                         }
-                        val m = resources.displayMetrics
-                        lp.x = (iniX + dx).coerceIn(0, m.widthPixels - size)
-                        lp.y = (iniY + dy).coerceIn(dp(40), m.heightPixels - size)
-                        try { wm?.updateViewLayout(marco, lp) } catch (_: Exception) {}
+                        if (movido) {
+                            // Movimiento LIBRE por toda la pantalla (X e Y).
+                            val m = resources.displayMetrics
+                            lp.x = (e.rawX - size / 2f).toInt().coerceIn(0, m.widthPixels - size)
+                            lp.y = (e.rawY - size / 2f).toInt().coerceIn(dp(40), m.heightPixels - size)
+                            try { wm?.updateViewLayout(marco, lp) } catch (_: Exception) {}
+                        }
                         true
                     }
                     MotionEvent.ACTION_UP -> {
                         handler.removeCallbacks(pulsaLargo)
-                        if (borrarModo) {
-                            if (sobreLaX(lp)) quitarYDesactivar() else ocultarX()
-                        } else if (!movido) {
+                        if (movido) {
+                            if (borrarModo && sobreLaX(lp)) {
+                                quitarYDesactivar()
+                            } else {
+                                ocultarX()
+                                // Al soltar, se acomoda sola en el borde
+                                // izquierdo o derecho, a la altura actual.
+                                val m = resources.displayMetrics
+                                val centro = lp.x + size / 2f
+                                lp.x = if (centro < m.widthPixels / 2f) 0 else m.widthPixels - size
+                                lp.y = lp.y.coerceIn(dp(40), m.heightPixels - size)
+                                try { wm?.updateViewLayout(marco, lp) } catch (_: Exception) {}
+                            }
+                        } else {
+                            // Fue un toque: abre la app.
                             abrirApp()
                         }
                         true
@@ -412,7 +522,9 @@ class ServicioChofer : Service() {
             wm?.addView(marco, lp)
             burbuja = marco
             burbujaParams = lp
-        } catch (_: Exception) {
+            android.util.Log.d("TXBURBUJA", "burbuja AGREGADA ok")
+        } catch (e: Exception) {
+            android.util.Log.e("TXBURBUJA", "FALLO addView: ${e.message}", e)
         }
     }
 
@@ -421,9 +533,13 @@ class ServicioChofer : Service() {
         ocultarX()
         try {
             val i = Intent(this, MainActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+                addCategory(Intent.CATEGORY_LAUNCHER)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
             }
             startActivity(i)
         } catch (_: Exception) {
@@ -514,12 +630,13 @@ class ServicioChofer : Service() {
 
     /** La app entró a pantalla: oculta la burbuja (se ve solo al salir). */
     fun appEnPrimerPlano() {
-        handler.post { quitarBurbuja() }
+        quitarBurbuja()
     }
 
     /** La app salió a segundo plano: muestra la burbuja. */
     fun appEnSegundoPlano() {
-        handler.post { if (prefs().getString("burbuja_oculta", "0") != "1") crearBurbuja() }
+        android.util.Log.d("TXBURBUJA", "appEnSegundoPlano recibido")
+        if (prefs().getString("burbuja_oculta", "0") != "1") crearBurbuja()
     }
 
     // ---------------- Notificaciones ----------------
@@ -582,26 +699,37 @@ class ServicioChofer : Service() {
         }
     }
 
+    private fun esOnline(): Boolean = prefs().getString("online", "1") != "0"
+
     private fun notifActivo(): Notification {
         val intent = Intent(this, MainActivity::class.java)
         val pi = PendingIntent.getActivity(this, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val on = esOnline()
         return NotificationCompat.Builder(this, CANAL_ACTIVO)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("TaxiXpress Conductores activo")
-            .setContentText("Esperando solicitudes de viaje")
+            .setContentTitle(if (on) "TaxiXpress Conductores activo" else "TaxiXpress Conductores")
+            .setContentText(if (on) "Esperando solicitudes de viaje" else "Desconectado · no estás recibiendo viajes")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(pi)
             .build()
     }
 
+    /** Actualiza la notificación fija al cambiar conectado/desconectado. */
+    fun refrescarNotif() {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(ID_ACTIVO, notifActivo())
+        } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
         activo = false
         instancia = null
         quitarBurbuja()
-        try { lm?.removeUpdates(oyenteUbic) } catch (_: Exception) {}
-        lm = null
+        try { fused?.removeLocationUpdates(oyenteUbic) } catch (_: Exception) {}
+        fused = null
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

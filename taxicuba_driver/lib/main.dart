@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
@@ -8,13 +9,25 @@ import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sms_autofill/sms_autofill.dart';
 
 import 'api.dart';
+import 'actualizacion.dart';
 import 'gps.dart';
 import 'telefono.dart';
 import 'servicio.dart';
 import 'sistema.dart';
 import 'splash.dart';
+
+// Distancia en metros entre dos puntos (Haversine).
+double distM(LatLng a, LatLng b) {
+  const R = 6371000.0;
+  final dLat = (b.latitude - a.latitude) * pi / 180;
+  final dLng = (b.longitude - a.longitude) * pi / 180;
+  final la1 = a.latitude * pi / 180, la2 = b.latitude * pi / 180;
+  final h = (sin(dLat / 2) * sin(dLat / 2)) + (cos(la1) * cos(la2) * sin(dLng / 2) * sin(dLng / 2));
+  return 2 * R * asin(sqrt(h));
+}
 
 // Identidad TaxiXpress
 class CM {
@@ -29,7 +42,33 @@ final _cubaLatLngBounds = ml.LatLngBounds(
   northeast: const ml.LatLng(23.50, -73.85), // noreste
 );
 
+// Reintenta una operación de red (conexiones lentas/inestables, típicas de Cuba).
+bool _esErrorRed(Object e) {
+  final s = e.toString().toLowerCase();
+  return s.contains('socketexception') || s.contains('timeoutexception') ||
+      s.contains('clientexception') || s.contains('timed out') ||
+      s.contains('failed host lookup') || s.contains('connection') ||
+      s.contains('network');
+}
+
+Future<T> _conReintentos<T>(Future<T> Function() fn, {int veces = 3}) async {
+  Object? last;
+  for (var i = 0; i < veces; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      last = e;
+      if (i == veces - 1 || !_esErrorRed(e)) rethrow;
+      await Future.delayed(Duration(milliseconds: 500 * (i + 1)));
+    }
+  }
+  throw last!;
+}
+
 void main() {
+  // TextureView en vez de SurfaceView: evita el parpadeo negro del mapa
+  // al cambiar de pantalla.
+  ml.MapLibreMap.useHybridComposition = true;
   runApp(const ChoferApp());
 }
 
@@ -41,7 +80,9 @@ class ChoferApp extends StatelessWidget {
       title: 'TaxiXpress Conductores',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(useMaterial3: true, colorSchemeSeed: Colors.green),
-      home: const PantallaCarga(child: PuertaChofer()),
+      home: const PantallaCarga(
+        child: VigilanteVersion(app: 'chofer', child: PuertaChofer()),
+      ),
     );
   }
 }
@@ -64,6 +105,14 @@ class RegistroChofer {
   final modelo = TextEditingController();
   final color = TextEditingController();
   final chapa = TextEditingController();
+}
+
+// Normaliza el teléfono a +53XXXXXXXX (evita fallos por formato al entrar/registrar).
+String telLimpio(String entrada) {
+  var d = entrada.replaceAll(RegExp(r'\D'), '');
+  while (d.startsWith('53') && d.length > 8) { d = d.substring(2); }
+  if (d.startsWith('0') && d.length == 9) d = d.substring(1);
+  return d.length >= 6 ? '+53$d' : entrada.trim();
 }
 
 Future<String?> elegirImagen() async {
@@ -106,14 +155,17 @@ class CajaFoto extends StatelessWidget {
   }
 }
 
-class _PuertaChoferState extends State<PuertaChofer> {
+class _PuertaChoferState extends State<PuertaChofer> with CodeAutoFill {
   bool logueado = false, esRegistro = true, enviado = false;
   bool mostrarEstado = false;
   bool enviando = false, validando = true;
   bool verClave = false;
   final reg = RegistroChofer();
-  bool telVerificado = false;
+  String rechazoCampo = ''; // campo específico que debe corregir (rechazo parcial)
   bool enviandoOtp = false;
+  bool pasoCodigo = false;      // mostrando la pantalla del código (sin ventana modal)
+  int segReenvio = 0;           // segundos para poder reenviar el código
+  Timer? _timerReenvio;
   final codigoC = TextEditingController();
   final loginTelC = TextEditingController(text: '+53');
   final loginClaveC = TextEditingController();
@@ -123,17 +175,38 @@ class _PuertaChoferState extends State<PuertaChofer> {
     super.initState();
     ApiChofer.cargarProvincia().then((_) => ApiChofer.cargarToken()).then((_) async {
       if (ApiChofer.token != null) {
+        final prefs = await SharedPreferences.getInstance();
+        final cache = prefs.getBool('chofer_aprobado');
+        // Con aprobación cacheada entramos al instante (offline-first):
+        // no dependemos de la red para abrir en Cuba.
+        if (cache == true) {
+          ServicioChofer.iniciar(ApiChofer.token!, ApiChofer.base);
+          if (mounted) setState(() { logueado = true; validando = false; });
+          _validarEnSegundoPlano();
+          return;
+        }
+        // Primera vez: consultamos (con reintentos por red lenta).
         try {
-          final p = await ApiChofer.perfil();
+          final p = await _conReintentos(() => ApiChofer.perfil());
           final d = p['driver'];
-          if (d != null && (d['aprobado'] ?? 0) == 1) {
+          final aprob = (d != null && (d['aprobado'] ?? 0) == 1);
+          await prefs.setBool('chofer_aprobado', aprob);
+          if (aprob) {
             ServicioChofer.iniciar(ApiChofer.token!, ApiChofer.base);
             setState(() { logueado = true; validando = false; });
           } else {
             setState(() { mostrarEstado = true; validando = false; });
           }
           return;
-        } catch (_) {
+        } catch (e) {
+          // Si falló por red (no por token inválido), no cerramos sesión:
+          // dejamos entrar y validamos cuando haya conexión.
+          if (_esErrorRed(e)) {
+            ServicioChofer.iniciar(ApiChofer.token!, ApiChofer.base);
+            if (mounted) setState(() { logueado = true; validando = false; });
+            _validarEnSegundoPlano();
+            return;
+          }
           await ApiChofer.borrarSesion();
         }
       }
@@ -141,9 +214,40 @@ class _PuertaChoferState extends State<PuertaChofer> {
     });
   }
 
+  // Comprueba en segundo plano que el token siga válido. Si el servidor dice
+  // que NO vale (401/403), ahí sí cerramos la sesión.
+  Future<void> _validarEnSegundoPlano() async {
+    final est = await ApiChofer.estadoSesion();
+    if (est == 'invalida') {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('chofer_aprobado');
+      await ApiChofer.borrarSesion();
+      if (mounted) setState(() { logueado = false; });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timerReenvio?.cancel();
+    try { cancel(); } catch (_) {}
+    try { unregisterListener(); } catch (_) {}
+    super.dispose();
+  }
+
+  // El SMS Retriever avisa cuando llega el código: lo rellenamos solo.
+  @override
+  void codeUpdated() {
+    if (!mounted) return;
+    setState(() { if (code != null && code!.isNotEmpty) codigoC.text = code!; });
+  }
+
+  Future<String> _hashApp() async {
+    try { return await SmsAutoFill().getAppSignature; } catch (_) { return ''; }
+  }
+
   void _snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
-  // Valida todo y, si está bien, envía el SMS y abre la ventana del código.
+  // Valida todo y envía la solicitud directamente (sin SMS).
   Future<void> verificarCuenta() async {
     final faltan = <String>[];
     if (reg.nombre.text.trim().isEmpty) faltan.add('nombre');
@@ -164,111 +268,107 @@ class _PuertaChoferState extends State<PuertaChofer> {
     if (reg.fotoMatricula == null) faltanFotos.add('foto de la matrícula');
     if (faltanFotos.isNotEmpty) { _snack('Falta subir: ${faltanFotos.join(', ')}'); return; }
 
-    setState(() => enviandoOtp = true);
-    try {
-      await ApiChofer.enviarOtp(reg.tel.text.trim());
-    } catch (e) {
-      if (mounted) setState(() => enviandoOtp = false);
-      _snack('No se pudo enviar el SMS: $e');
-      return;
-    }
-    if (!mounted) return;
-    setState(() => enviandoOtp = false);
-    _dialogoCodigo();
+    await enviarSolicitud();
   }
 
-  // Ventana para introducir el código enviado por SMS.
-  void _dialogoCodigo() {
+  // Muestra el paso del código EN LA MISMA PANTALLA (sin ventana que se pueda cerrar).
+  void _irACodigo() {
     codigoC.clear();
-    bool verificando = false;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-          title: const Text('Introducir código enviado por SMS',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: CM.navy)),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('Te enviamos un código al ${reg.tel.text.trim()}.',
-                style: const TextStyle(color: Colors.grey, fontSize: 13)),
-            const SizedBox(height: 14),
-            TextField(
-                controller: codigoC,
-                keyboardType: TextInputType.number,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: 'Código de 6 dígitos', border: OutlineInputBorder())),
-          ]),
-          actions: [
-            TextButton(
-                onPressed: verificando ? null : () => Navigator.pop(ctx),
-                child: const Text('Cancelar')),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white),
-              onPressed: verificando
-                  ? null
-                  : () async {
-                      final codigo = codigoC.text.trim();
-                      if (codigo.length < 4) { _snack('Escribe el código que llegó por SMS'); return; }
-                      setD(() => verificando = true);
-                      try {
-                        await ApiChofer.verificarOtp(reg.tel.text.trim(), codigo);
-                      } catch (e) {
-                        setD(() => verificando = false);
-                        _snack('$e');
-                        return;
-                      }
-                      if (!mounted) return;
-                      telVerificado = true;
-                      Navigator.pop(ctx);
-                      await enviarSolicitud();
-                    },
-              child: verificando
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Text('Aceptar'),
-            ),
-          ],
-        );
-      }),
-    );
+    setState(() => pasoCodigo = true);
+    _iniciarContador();
+  }
+
+  void _iniciarContador() {
+    _timerReenvio?.cancel();
+    setState(() => segReenvio = 180);
+    _timerReenvio = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) { t.cancel(); return; }
+      setState(() { if (segReenvio > 0) segReenvio--; });
+      if (segReenvio <= 0) t.cancel();
+    });
+  }
+
+  Future<void> _reenviarCodigo() async {
+    if (segReenvio > 0 || enviandoOtp) return;
+    setState(() => enviandoOtp = true);
+    try {
+      listenForCode();
+      await ApiChofer.enviarOtp(telLimpio(reg.tel.text), hash: await _hashApp());
+      _snack('Código reenviado');
+      _iniciarContador();
+    } catch (e) {
+      _snack('No se pudo reenviar: $e');
+    }
+    if (mounted) setState(() => enviandoOtp = false);
+  }
+
+  Future<void> _verificarCodigo() async {
+    final codigo = codigoC.text.trim();
+    if (codigo.length < 4) { _snack('Escribe el código que llegó por SMS'); return; }
+    setState(() => enviando = true);
+    try {
+      await ApiChofer.verificarOtp(telLimpio(reg.tel.text), codigo);
+      _timerReenvio?.cancel();
+      if (mounted) setState(() { pasoCodigo = false; enviando = false; });
+      await enviarSolicitud();
+    } catch (e) {
+      if (mounted) setState(() => enviando = false);
+      _snack('$e');
+    }
   }
 
   Future<void> enviarSolicitud() async {
-    final faltanDatos = <String>[];
-    if (reg.nombre.text.trim().isEmpty) faltanDatos.add('nombre');
-    if (reg.tel.text.trim().length < 8) faltanDatos.add('teléfono');
-    if (reg.clave.text.trim().length < 6) faltanDatos.add('contraseña (mínimo 6)');
-    if (reg.clave2.text.trim().isEmpty) faltanDatos.add('confirmar contraseña');
-    if (reg.categoria == null) faltanDatos.add('tipo de vehículo');
-    if (reg.marca.text.trim().isEmpty) faltanDatos.add('marca');
-    if (reg.modelo.text.trim().isEmpty) faltanDatos.add('modelo');
-    if (reg.chapa.text.trim().isEmpty) faltanDatos.add('matrícula');
-    if (faltanDatos.isNotEmpty) {
-      _snack('Falta completar: ${faltanDatos.join(', ')}');
-      return;
-    }
-    if (reg.clave.text != reg.clave2.text) {
-      _snack('Las contraseñas no coinciden');
-      return;
-    }
-    if (!telVerificado) {
-      _snack('Verifica tu teléfono por SMS antes de enviar la solicitud.');
-      return;
-    }
-    final faltanFotos = <String>[];
-    if (reg.fotoPerfil == null) faltanFotos.add('foto de perfil');
-    if (reg.licFrente == null) faltanFotos.add('licencia (frente)');
-    if (reg.licAtras == null) faltanFotos.add('licencia (atrás)');
-    if (reg.fotoCarro == null) faltanFotos.add('foto del vehículo');
-    if (reg.fotoMatricula == null) faltanFotos.add('foto de la matrícula');
-    if (faltanFotos.isNotEmpty) {
-      _snack('Falta subir: ${faltanFotos.join(', ')}');
-      return;
+    // Si hay un rechazo con campo específico, solo se exige ese campo
+    final soloCampo = rechazoCampo.isNotEmpty ? rechazoCampo : null;
+    if (soloCampo != null) {
+      // Reenvío parcial: solo validar el campo rechazado
+      String? error;
+      if (soloCampo == 'foto_perfil' && reg.fotoPerfil == null) error = 'Debes subir la foto de perfil corregida';
+      else if (soloCampo == 'licencia_frente' && reg.licFrente == null) error = 'Debes subir la licencia (frente) corregida';
+      else if (soloCampo == 'licencia_atras' && reg.licAtras == null) error = 'Debes subir la licencia (atrás) corregida';
+      else if (soloCampo == 'foto_carro' && reg.fotoCarro == null) error = 'Debes subir la foto del vehículo corregida';
+      else if (soloCampo == 'foto_matricula' && reg.fotoMatricula == null) error = 'Debes subir la foto de la matrícula corregida';
+      else if (soloCampo == 'nombre' && reg.nombre.text.trim().isEmpty) error = 'Debes escribir tu nombre';
+      else if (soloCampo == 'marca' && reg.marca.text.trim().isEmpty) error = 'Debes escribir la marca';
+      else if (soloCampo == 'modelo' && reg.modelo.text.trim().isEmpty) error = 'Debes escribir el modelo';
+      else if (soloCampo == 'chapa' && reg.chapa.text.trim().isEmpty) error = 'Debes escribir la matrícula';
+      else if (soloCampo == 'color' && reg.color.text.trim().isEmpty) error = 'Debes escribir el color';
+      if (error != null) { _snack(error); return; }
+      if (reg.tel.text.trim().length < 8) { _snack('Falta el teléfono'); return; }
+    } else {
+      // Registro completo: validar todo
+      final faltanDatos = <String>[];
+      if (reg.nombre.text.trim().isEmpty) faltanDatos.add('nombre');
+      if (reg.tel.text.trim().length < 8) faltanDatos.add('teléfono');
+      if (reg.clave.text.trim().length < 6) faltanDatos.add('contraseña (mínimo 6)');
+      if (reg.clave2.text.trim().isEmpty) faltanDatos.add('confirmar contraseña');
+      if (reg.categoria == null) faltanDatos.add('tipo de vehículo');
+      if (reg.marca.text.trim().isEmpty) faltanDatos.add('marca');
+      if (reg.modelo.text.trim().isEmpty) faltanDatos.add('modelo');
+      if (reg.chapa.text.trim().isEmpty) faltanDatos.add('matrícula');
+      if (faltanDatos.isNotEmpty) {
+        _snack('Falta completar: ${faltanDatos.join(', ')}');
+        return;
+      }
+      if (reg.clave.text != reg.clave2.text) {
+        _snack('Las contraseñas no coinciden');
+        return;
+      }
+      final faltanFotos = <String>[];
+      if (reg.fotoPerfil == null) faltanFotos.add('foto de perfil');
+      if (reg.licFrente == null) faltanFotos.add('licencia (frente)');
+      if (reg.licAtras == null) faltanFotos.add('licencia (atrás)');
+      if (reg.fotoCarro == null) faltanFotos.add('foto del vehículo');
+      if (reg.fotoMatricula == null) faltanFotos.add('foto de la matrícula');
+      if (faltanFotos.isNotEmpty) {
+        _snack('Falta subir: ${faltanFotos.join(', ')}');
+        return;
+      }
     }
     setState(() => enviando = true);
     try {
       final j = await ApiChofer.solicitud(
-        nombre: reg.nombre.text.trim(), telefono: reg.tel.text.trim(),
+        nombre: reg.nombre.text.trim(), telefono: telLimpio(reg.tel.text),
         marca: reg.marca.text.trim(), modelo: reg.modelo.text.trim(), color: reg.color.text.trim(),
         chapa: reg.chapa.text.trim(), clave: reg.clave.text.trim(),
         categoria: reg.categoria ?? 'auto',
@@ -279,6 +379,7 @@ class _PuertaChoferState extends State<PuertaChofer> {
         await ApiChofer.guardarToken(t);
         ServicioChofer.iniciar(t, ApiChofer.base);
       }
+      rechazoCampo = ''; // limpiar después de enviar
       setState(() { enviado = true; mostrarEstado = true; });
     } catch (e) {
       if (mounted) _snack('Error: $e');
@@ -288,9 +389,14 @@ class _PuertaChoferState extends State<PuertaChofer> {
 
   Future<void> entrar() async {
     try {
-      final j = await ApiChofer.login(loginTelC.text.trim(), loginClaveC.text);
+      final j = await _conReintentos(
+          () => ApiChofer.login(telLimpio(loginTelC.text), loginClaveC.text));
       if (ApiChofer.token != null) ServicioChofer.iniciar(ApiChofer.token!, ApiChofer.base);
-      if (j['aprobado'] == true) {
+      final aprob = j['aprobado'] == true;
+      rechazoCampo = (j['rechazo_campo'] ?? '').toString();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('chofer_aprobado', aprob);
+      if (aprob) {
         setState(() => logueado = true);
       } else {
         setState(() => mostrarEstado = true);
@@ -307,8 +413,25 @@ class _PuertaChoferState extends State<PuertaChofer> {
     if (mostrarEstado) {
       return PantallaEstado(
         onAprobado: () => setState(() { logueado = true; mostrarEstado = false; }),
+        onCorregir: () async {
+          // Ir a la pestaña Registro y pre-llenar con los datos actuales
+          try {
+            final d = await ApiChofer.misDatos();
+            reg.nombre.text = (d['nombre'] ?? '').toString();
+            reg.tel.text = (d['telefono'] ?? '+53').toString();
+            reg.marca.text = (d['marca'] ?? '').toString();
+            reg.modelo.text = (d['modelo'] ?? '').toString();
+            reg.color.text = (d['color'] ?? '').toString();
+            reg.chapa.text = (d['chapa'] ?? '').toString();
+            reg.categoria = (d['categoria'] ?? 'auto').toString();
+            // Las fotos existentes se muestran como "ya subidas" (no se repiten)
+            // No pre-cargamos las fotos porque son archivos locales; el chofer solo sube la nueva
+          } catch (_) {}
+          if (mounted) setState(() { esRegistro = true; mostrarEstado = false; enviado = false; });
+        },
         onSalir: () async {
           await ServicioChofer.detener();
+          (await SharedPreferences.getInstance()).remove('chofer_aprobado');
           await ApiChofer.borrarSesion();
           if (mounted) setState(() { mostrarEstado = false; enviado = false; esRegistro = false; });
         },
@@ -360,7 +483,66 @@ class _PuertaChoferState extends State<PuertaChofer> {
         ]),
       );
 
+  // Paso del código (misma pantalla, sin ventana modal).
+  List<Widget> _contenidoCodigo() {
+    return [
+      Row(children: [
+        IconButton(
+          onPressed: enviando ? null : () { _timerReenvio?.cancel(); setState(() => pasoCodigo = false); },
+          icon: const Icon(Icons.arrow_back),
+          color: CM.navy, padding: EdgeInsets.zero, constraints: const BoxConstraints(), tooltip: 'Volver'),
+        const SizedBox(width: 8),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Verifica tu teléfono',
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold, color: CM.navy)),
+          const SizedBox(height: 2),
+          Text('Escribe el código que enviamos a ${reg.tel.text.trim()}',
+              style: TextStyle(color: Colors.grey[600], fontSize: 13)),
+        ])),
+      ]),
+      const SizedBox(height: 22),
+      TextField(
+        controller: codigoC,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        textAlign: TextAlign.center,
+        maxLength: 6,
+        autofillHints: const [AutofillHints.oneTimeCode],
+        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+        style: const TextStyle(fontSize: 22, letterSpacing: 8, fontWeight: FontWeight.bold),
+        decoration: InputDecoration(
+          counterText: '',
+          hintText: '______',
+          filled: true,
+          fillColor: const Color(0xFFF3F5F9),
+          contentPadding: const EdgeInsets.symmetric(vertical: 18),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+          focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: CM.navy, width: 1.6)),
+        ),
+      ),
+      const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('Esperando para autocompletar el código',
+              style: TextStyle(color: Colors.grey, fontSize: 12.5), textAlign: TextAlign.center)),
+      const SizedBox(height: 20),
+      _boton('VERIFICAR', _verificarCodigo, icono: Icons.check_circle),
+      const SizedBox(height: 10),
+      Center(
+        child: segReenvio > 0
+            ? Text('Reenviar código en ${(segReenvio ~/ 60)}:${(segReenvio % 60).toString().padLeft(2, '0')}',
+                style: TextStyle(color: Colors.grey[600], fontWeight: FontWeight.w600))
+            : TextButton(
+                onPressed: enviandoOtp ? null : _reenviarCodigo,
+                child: const Text('Reenviar código',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy))),
+      ),
+    ];
+  }
+
   List<Widget> _contenido() {
+    if (esRegistro && pasoCodigo) return _contenidoCodigo();
     final l = <Widget>[];
     l.add(Row(children: [
       if (esRegistro)
@@ -565,7 +747,8 @@ class _PuertaChoferState extends State<PuertaChofer> {
 class PantallaEstado extends StatefulWidget {
   final VoidCallback onAprobado;
   final Future<void> Function() onSalir;
-  const PantallaEstado({super.key, required this.onAprobado, required this.onSalir});
+  final VoidCallback? onCorregir; // ir a la pestaña Registro para corregir
+  const PantallaEstado({super.key, required this.onAprobado, required this.onSalir, this.onCorregir});
   @override
   State<PantallaEstado> createState() => _PantallaEstadoState();
 }
@@ -576,6 +759,21 @@ class _PantallaEstadoState extends State<PantallaEstado> {
   bool rechazado = false;
   String motivo = '';
   String nombre = '';
+  String campoRechazado = '';
+
+  // Labels legibles para cada campo
+  static const _campoLabels = {
+    'foto_perfil': '📷 Foto de perfil',
+    'licencia_frente': '🪪 Licencia (frente)',
+    'licencia_atras': '🪪 Licencia (atrás)',
+    'foto_carro': '🚗 Foto del vehículo',
+    'foto_matricula': '🔖 Foto de la matrícula',
+    'nombre': '👤 Nombre',
+    'marca': '🏷️ Marca del vehículo',
+    'modelo': '🏷️ Modelo del vehículo',
+    'chapa': '🔖 Matrícula',
+    'color': '🎨 Color',
+  };
 
   @override
   void initState() {
@@ -596,6 +794,7 @@ class _PantallaEstadoState extends State<PantallaEstado> {
         rechazado = e['rechazado'] == true;
         motivo = (e['motivo'] ?? '').toString();
         nombre = (e['nombre'] ?? '').toString();
+        campoRechazado = (e['rechazo_campo'] ?? '').toString();
       });
       if (e['aprobado'] == true) {
         timer?.cancel();
@@ -609,6 +808,7 @@ class _PantallaEstadoState extends State<PantallaEstado> {
 
   @override
   Widget build(BuildContext context) {
+    final labelCampo = _campoLabels[campoRechazado] ?? '';
     return Scaffold(
       appBar: AppBar(title: const Text('TaxiXpress Conductores'),
           backgroundColor: CM.navy, foregroundColor: Colors.white),
@@ -622,14 +822,38 @@ class _PantallaEstadoState extends State<PantallaEstado> {
             const Text('Solicitud rechazada',
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.red)),
             const SizedBox(height: 10),
+            // Campo específico a corregir
+            if (labelCampo.isNotEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(color: Colors.orange.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.orange)),
+                child: Column(children: [
+                  const Text('Debes corregir:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                  const SizedBox(height: 4),
+                  Text(labelCampo, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                ])),
             if (motivo.isNotEmpty)
               Container(
+                margin: const EdgeInsets.only(top: 10),
                 padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(color: Colors.red.withOpacity(0.08), borderRadius: BorderRadius.circular(12)),
+                decoration: BoxDecoration(color: Colors.red.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12)),
                 child: Text(motivo, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15))),
             const SizedBox(height: 12),
-            const Text('Corrige lo indicado y vuelve a enviar tu solicitud desde la pestaña Registro.',
-                textAlign: TextAlign.center, style: TextStyle(color: Colors.black54)),
+            Text(
+              labelCampo.isNotEmpty
+                ? 'Solo necesitas corregir $labelCampo. El resto de tus datos se mantiene.'
+                : 'Corrige lo indicado y vuelve a enviar tu solicitud desde la pestaña Registro.',
+              textAlign: TextAlign.center, style: const TextStyle(color: Colors.black54)),
+            // Botón directo para ir a corregir
+            if (labelCampo.isNotEmpty && widget.onCorregir != null) ...[
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: widget.onCorregir,
+                style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12)),
+                icon: const Icon(Icons.edit),
+                label: const Text('Corregir ahora', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+            ],
           ] else ...[
             const SizedBox(width: 56, height: 56, child: CircularProgressIndicator()),
             const SizedBox(height: 20),
@@ -799,12 +1023,20 @@ class Viaje {
   final bool equipaje;
   final List<String> paradas;
   final List<LatLng> paradasPos;
+  final double? tarifaFijaUsd; // precio fijo en USD (aeropuerto/interprovincial)
+  final String? tarifaFijaNombre;
+  final double? base;
+  final double? precioKm;
+  final double? recargoLluvia;
+  int miOferta; // 0 = no me he ofrecido; >0 = ya me ofrecí (esperando al cliente)
   Viaje({required this.id, required this.cliente, required this.telefono,
     required this.origen, required this.origenTxt, required this.destino,
     required this.destinoTxt, required this.km, required this.precio, required this.min,
     this.vehiculo = 'auto', this.pago = 'efectivo',
     this.pasajeros = 1, this.mascotas = false, this.equipaje = false,
-    this.paradas = const [], this.paradasPos = const []});
+    this.paradas = const [], this.paradasPos = const [],
+    this.tarifaFijaUsd, this.tarifaFijaNombre, this.base, this.precioKm, this.recargoLluvia, this.miOferta = 0});
+  bool get esFijo => tarifaFijaUsd != null && tarifaFijaUsd! > 0;
 }
 
 class PantallaChofer extends StatefulWidget {
@@ -829,11 +1061,15 @@ class _PantallaChoferState extends State<PantallaChofer> {
   Map<String, dynamic>? miAyuda; // mi ayuda/emergencia activa
   List<Map<String, dynamic>> ayudas = []; // ayudas de otros choferes
   double saldo = 0, saldoMin = 500;
+  int noLeidas = 0;
   String? _miFoto;
   Timer? timerPos;
   Timer? timerChequeo;
   Timer? timerRuta;
   Timer? timerSolicitudes;
+  bool hayReservas = false; // hay reservas disponibles (para el punto rojo)
+  StreamSubscription<(LatLng, double, double)>? _subPos;
+  StreamSubscription<double>? _subRumbo;
 
   Future<void> _cargarBilletera() async {
     try {
@@ -856,27 +1092,41 @@ class _PantallaChoferState extends State<PantallaChofer> {
     } catch (_) {}
   }
 
+  Future<void> _cargarNotificaciones() async {
+    try {
+      final r = await ApiChofer.notificaciones();
+      final n = (r['no_leidas'] as num?)?.toInt() ?? 0;
+      if (mounted && n != noLeidas) setState(() => noLeidas = n);
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
-    _disclosureUbicacion();
+    _arranqueUbicacion();
     _cargar();
     _cargarBilletera();
     _cargarFoto();
-    // Sin WebSockets: refrescamos la lista de solicitudes cada 6 seg
-    timerSolicitudes = Timer.periodic(const Duration(seconds: 6), (_) {
-      if (viajeActivo == null) { _cargar(); _cargarBilletera(); }
-    _cargarAyuda();
-    _cargarAyudasCercanas();
+    _cargarNotificaciones();
+    // Sin WebSockets: refrescamos la lista de solicitudes cada 8 seg
+    timerSolicitudes = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (viajeActivo == null) { _cargar(); _cargarBilletera(); _recuperarViajeActivo(); }
+      _cargarAyuda();
       _cargarAyudasCercanas();
+      _revisarReservasPunto();
+      _cargarNotificaciones();
     });
-    // Asegura el servicio de notificaciones activo
-    ApiChofer.cargarToken().then((_) {
-      if (ApiChofer.token != null) ServicioChofer.iniciar(ApiChofer.token!, ApiChofer.base);
-    });
-    // Reporta mi posición cada 12 seg (para el mapa del cliente)
+    // Ubicación en vivo: el GPS del teléfono empuja cada lectura (fluido).
+    _subPos = Gps.flujo.listen(_onPosicion, onError: (_) {});
+    // Rumbo en tiempo real (brújula + giroscopio) → la flecha gira fluido.
+    _subRumbo = Gps.rumbo.listen((h) {
+      if (h >= 0) _rumboObjetivo = h;
+    }, onError: (_) {});
+    // Animación de la flecha (interpola entre lecturas → sin saltos).
+    _timerAnim = Timer.periodic(const Duration(milliseconds: 50), (_) => _animarFlecha());
+    // Respaldo: reporta posición cada 10 seg por si el flujo no llega.
     Future.delayed(const Duration(seconds: 2), () => _reportarPos());
-    timerPos = Timer.periodic(const Duration(seconds: 4), (_) => _reportarPos());
+    timerPos = Timer.periodic(const Duration(seconds: 10), (_) => _reportarPos());
     _cargarAyuda();
     // Recupera el estado conectado/desconectado guardado (persiste aunque cierre la app)
     Sistema.getOnline().then((v) {
@@ -907,37 +1157,83 @@ class _PantallaChoferState extends State<PantallaChofer> {
         if (viajeActivo == null) { timerChequeo?.cancel(); return; }
         try { aplicarEstadoViaje(await ApiChofer.estadoViaje(viajeActivo!.id)); } catch (_) {}
       });
-      snack('Retomaste tu viaje #${v.id}');
+      snack('🚕 Viaje #${v.id} asignado');
     } catch (_) {}
   }
 
+  int _posFallos = 0;
   Future<void> _reportarPos() async {
     try {
       final (p, h) = await Gps.posicionRapida();
-      if (mounted) setState(() => miPos = p);
-      ApiChofer.enviarPos(p.latitude, p.longitude, heading: h >= 0 ? h : null);
-      // Solo mueve mi círculo verde (sin borrar/redibujar → no parpadea).
+      _setMiPos(p, h);
+      final ok = await ApiChofer.enviarPos(p.latitude, p.longitude, heading: h >= 0 ? h : null);
+      if (ok) _posFallos = 0;
+      else _posFallos++;
       _redibujarBusqueda();
-    } catch (_) {}
+    } catch (_) { _posFallos++; }
+    // Si falló 3 veces seguidas, reintenta ya mismo (sin esperar al próximo tick)
+    if (_posFallos >= 3 && viajeActivo != null) {
+      _posFallos = 0;
+      Future.delayed(const Duration(seconds: 2), _reportarPos);
+    }
   }
 
-  // Aviso de uso de ubicación (se muestra una sola vez, antes del permiso del sistema).
+  /// Ajusta cada cuánto reporta posición: rápido con viaje activo, normal sin viaje.
+  void _ajustarTimerPos({bool rapido = false}) {
+    timerPos?.cancel();
+    timerPos = Timer.periodic(Duration(seconds: rapido ? 3 : 10), (_) => _reportarPos());
+  }
+
+  // Aviso destacado sobre el uso de la ubicación (obligatorio ANTES de pedir el permiso).
   Future<void> _disclosureUbicacion() async {
+    bool visto = false;
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (prefs.getBool('disclosure_ubicacion') == true) return;
-      await prefs.setBool('disclosure_ubicacion', true);
-      if (!mounted) return;
-      await showDialog(context: context, builder: (_) => AlertDialog(
-        title: const Text('Uso de tu ubicación'),
-        content: const Text('TaxiXpress usa tu ubicación para mostrarte en el mapa, calcular el viaje y avisarte de solicitudes cercanas. Puedes desactivar el permiso cuando quieras en los ajustes del teléfono.'),
+      visto = prefs.getBool('disclosure_ubicacion') == true;
+    } catch (_) {}
+    if (visto || !mounted) return;
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: const Text('Aviso: uso de tu ubicación',
+            style: TextStyle(fontWeight: FontWeight.bold)),
+        content: const SingleChildScrollView(
+          child: Text(
+            'TaxiXpress Conductores recopila y usa tu ubicación precisa —incluso '
+            'cuando la app está cerrada o en segundo plano— para:\n\n'
+            '• Mostrarte en el mapa a los clientes, para que te encuentren.\n'
+            '• Calcular la ruta hacia el pasajero y hacia su destino.\n'
+            '• Avisarte al instante de solicitudes de viaje cercanas.\n\n'
+            'Estos datos son necesarios para que la app funcione. Si no aceptas, '
+            'no podrás usar la app. Puedes revocar el permiso cuando quieras en los '
+            'Ajustes del teléfono.',
+            style: TextStyle(height: 1.4),
+          ),
+        ),
         actions: [
           TextButton(
-            onPressed: () => Sistema.abrirUrl('https://taxixpress.solution-webs.com/privacidad.html'),
-            child: const Text('Política de privacidad')),
-          ElevatedButton(onPressed: () => Navigator.pop(context), child: const Text('Entendido')),
-        ]));
-    } catch (_) {}
+              onPressed: () => Sistema.abrirUrl('https://taxixpress.solution-webs.com/privacidad.html'),
+              child: const Text('Política de privacidad')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Acepto', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    try { (await SharedPreferences.getInstance()).setBool('disclosure_ubicacion', true); } catch (_) {}
+  }
+
+  // Aviso primero, y SOLO después se piden los permisos del sistema.
+  Future<void> _arranqueUbicacion() async {
+    await _disclosureUbicacion();
+    if (!mounted) return;
+    ServicioChofer.pedirPermisos();
+    await ApiChofer.cargarToken();
+    if (ApiChofer.token != null) ServicioChofer.iniciar(ApiChofer.token!, ApiChofer.base);
   }
 
   @override
@@ -946,6 +1242,9 @@ class _PantallaChoferState extends State<PantallaChofer> {
     timerPos?.cancel();
     timerChequeo?.cancel();
     timerRuta?.cancel();
+    _timerAnim?.cancel();
+    _subPos?.cancel();
+    _subRumbo?.cancel();
     // Libera los mapas para devolver memoria (evita que Android mate la app).
     try { _mlCtrl?.dispose(); } catch (_) {}
     _mlCtrl = null;
@@ -964,6 +1263,21 @@ class _PantallaChoferState extends State<PantallaChofer> {
     }
   }
 
+  String _etiquetaPago(String pago) {
+    switch (pago) {
+      case 'billetera': return '💳 Billetera';
+      case 'transferencia': return '📲 Transferencia';
+      case 'efectivo':
+      default: return '💵 Efectivo';
+    }
+  }
+
+  Widget _chip(String t, {Color? color}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(color: color ?? Colors.white, borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.black12)),
+        child: Text(t, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)));
+
   String _detallesViaje(Viaje v) {
     final partes = <String>['👥 ${v.pasajeros} pasajero${v.pasajeros > 1 ? 's' : ''}'];
     if (v.mascotas) partes.add('🐾 Mascotas');
@@ -979,8 +1293,8 @@ class _PantallaChoferState extends State<PantallaChofer> {
   Future<void> centrarme() async {
     try {
       final p = await Gps.posicion();
-      setState(() => miPos = p);
-      _mlCtrl?.animateCamera(
+      setState(() { miPos = p; _seguir = true; _yaCentre = true; });
+      _mlCtrl?.moveCamera(
           ml.CameraUpdate.newLatLngZoom(ml.LatLng(p.latitude, p.longitude), 15));
     } catch (e) {
       snack('$e');
@@ -1007,6 +1321,10 @@ class _PantallaChoferState extends State<PantallaChofer> {
         await c.addImage('veh_$id', data.buffer.asUint8List());
       } catch (_) {}
     }
+    try {
+      final data = await rootBundle.load('assets/flecha_chofer.png');
+      await c.addImage('flecha_chofer', data.buffer.asUint8List());
+    } catch (_) {}
   }
 
   Future<void> _estiloListoBusqueda() async {
@@ -1019,25 +1337,148 @@ class _PantallaChoferState extends State<PantallaChofer> {
     await _redibujarViaje();
   }
 
-  ml.Circle? _yoCirculo; // mi posición (verde)
+  ml.Symbol? _yoFlecha; // mi posición (flecha que rota con el rumbo)
+  double _rumbo = 0;         // rumbo dibujado (interpolado, suave)
+  double _rumboObjetivo = 0; // rumbo recibido del sensor (destino)
+  bool _rumboListo = false;
+  // Interpolación para mover la flecha suave (sin saltos).
+  LatLng? _yoDesde;
+  LatLng? _yoHasta;
+  int _yoIni = 0;
+  int _yoDur = 700;
+  double _yoT = 0;
+  Timer? _timerAnim;
 
-  Future<void> _redibujarBusqueda() async {
+  // Crea la flecha una sola vez (no parpadea); luego solo se mueve y rota.
+  Future<void> _crearMiFlecha() async {
+    final c = _mlCtrl;
+    if (c == null || _yoFlecha != null) return;
+    try {
+      _yoFlecha = await c.addSymbol(ml.SymbolOptions(
+        geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+        iconImage: 'flecha_chofer',
+        iconSize: 0.72,
+        iconAnchor: 'center',
+        iconRotate: _rotParaMapa(_rumbo),
+      ));
+    } catch (_) {}
+  }
+
+  // Coloca la nueva posición y arranca el deslizamiento desde la anterior.
+  void _setMiPos(LatLng nueva, double rumbo) {
+    if (rumbo >= 0) _rumboObjetivo = rumbo;
+    // Parte desde la posición ACTUAL renderizada (no desde la lectura previa),
+    // así el movimiento es continuo aunque las lecturas lleguen irregulares.
+    final desde = _posRender ?? _yoHasta ?? nueva;
+    _yoDesde = desde;
+    _yoHasta = nueva;
+    _yoIni = DateTime.now().millisecondsSinceEpoch;
+    final d = const Distance().as(LengthUnit.Meter, desde, nueva);
+    _yoDur = (300 + d * 8).clamp(300, 900).toInt();
+    _yoT = 0;
+    miPos = nueva;
+  }
+
+  LatLng? _posRender; // última posición dibujada (para interpolación continua)
+
+  // Rumbo de la cámara (0 = norte arriba). Compensa la rotación del mapa.
+  double _bearingMapa() => _mlCtrl?.cameraPosition?.bearing ?? 0.0;
+
+  // Ángulo para que el icono apunte a [rumbo] aunque el mapa esté rotado
+  // (los símbolos se alinean al viewport).
+  double _rotParaMapa(double rumbo) {
+    if (rumbo < 0) return 0;
+    return ((rumbo - _bearingMapa()) % 360 + 360) % 360;
+  }
+
+  // Centra el mapa en mi posición para seguir mi recorrido.
+  // Solo sigue si el conductor no ha movido el mapa por su cuenta.
+  bool _seguir = true;
+  bool _yaCentre = false;
+
+  void _seguirUbicacion(LatLng p) {
+    if (!_seguir) return;
     final c = _mlCtrl;
     if (c == null) return;
-    // Mi círculo verde: se crea UNA vez y luego solo se mueve (no parpadea).
-    if (_yoCirculo == null) {
-      try {
-        _yoCirculo = await c.addCircle(ml.CircleOptions(
-            geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-            circleRadius: 10, circleColor: '#2E7D32',
-            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
-      } catch (_) {}
-      return;
-    }
     try {
-      c.updateCircle(_yoCirculo!, ml.CircleOptions(
-          geometry: ml.LatLng(miPos.latitude, miPos.longitude)));
+      c.moveCamera(ml.CameraUpdate.newLatLng(ml.LatLng(p.latitude, p.longitude)));
+      _yaCentre = true;
     } catch (_) {}
+  }
+
+  // Si el centro del mapa se aleja de mi posición, el usuario lo movió:
+  // dejamos de seguir hasta que toque "Mi GPS".
+  void _onCamaraMove(ml.CameraPosition pos) {
+    if (!_seguir || !_yaCentre) return;
+    if (const Distance().as(LengthUnit.Meter, miPos,
+            LatLng(pos.target.latitude, pos.target.longitude)) > 50) {
+      setState(() => _seguir = false);
+    }
+  }
+
+  // Gira el rumbo dibujado hacia el objetivo, por el camino más corto, suave.
+  void _interpolarRumbo() {
+    if (!_rumboListo) { _rumbo = _rumboObjetivo; _rumboListo = true; return; }
+    var diff = ((_rumboObjetivo - _rumbo + 540.0) % 360.0) - 180.0;
+    // Avanza un 22% del giro pendiente en cada frame (50 ms) → muy fluido.
+    _rumbo = (_rumbo + diff * 0.22 + 360.0) % 360.0;
+    if (diff.abs() < 0.3) _rumbo = _rumboObjetivo;
+  }
+
+  // Desliza la flecha entre la posición anterior y la nueva.
+  void _animarFlecha() {
+    final c = _mlCtrl;
+    final f = _yoFlecha;
+    if (c == null || f == null) return;
+    _interpolarRumbo();
+    if (_yoDesde == null || _yoHasta == null) return;
+    final ahora = DateTime.now().millisecondsSinceEpoch;
+    _yoT = ((ahora - _yoIni) / _yoDur).clamp(0.0, 1.0);
+    final a = _yoDesde!, b = _yoHasta!;
+    final lat = a.latitude + (b.latitude - a.latitude) * _yoT;
+    final lng = a.longitude + (b.longitude - a.longitude) * _yoT;
+    _posRender = LatLng(lat, lng);
+    try {
+      c.updateSymbol(f, ml.SymbolOptions(
+        geometry: ml.LatLng(lat, lng),
+        iconRotate: _rotParaMapa(_rumbo),
+      ));
+    } catch (_) {}
+  }
+
+  Future<void> _redibujarBusqueda() async {
+    await _crearMiFlecha();
+    _animarFlecha();
+  }
+
+  // Recibe una posición nueva del GPS (llega sola, en tiempo real).
+  LatLng? _posFiltrada; // posición "estable" (media móvil, quita el ruido)
+
+  void _onPosicion((LatLng, double, double) dato) {
+    if (!mounted) return;
+    final (p, h, acc) = dato;
+    // Descarta lecturas muy imprecisas (GPS perdido).
+    if (acc > 40) return;
+    // Descarta "saltos" imposibles (>150 m de golpe): ruido grave.
+    if (_yoHasta != null && const Distance().as(LengthUnit.Meter, _yoHasta!, p) > 150) return;
+    // ---- Filtro de media móvil (tipo Kalman suave) ----
+    // Mezcla cada lectura con la posición estable: el ruido de pocos metros
+    // casi no mueve la bola, pero caminar de verdad (desplazamiento sostenido)
+    // sí la arrastra. Esto evita que "se mueva sola" estando quieto.
+    if (_posFiltrada == null) {
+      _posFiltrada = p;
+    } else {
+      final dist = const Distance().as(LengthUnit.Meter, _posFiltrada!, p);
+      // Cuanto más te alejas de la posición estable, más "confianza" damos a la
+      // lectura nueva (responde rápido a movimiento real, lento al ruido).
+      final factor = (0.12 + dist * 0.08).clamp(0.12, 0.9);
+      _posFiltrada = LatLng(
+          _posFiltrada!.latitude + (p.latitude - _posFiltrada!.latitude) * factor,
+          _posFiltrada!.longitude + (p.longitude - _posFiltrada!.longitude) * factor);
+    }
+    _setMiPos(_posFiltrada!, h);
+    _seguirUbicacion(_posFiltrada!);
+    ApiChofer.enviarPos(p.latitude, p.longitude, heading: h >= 0 ? h : null);
   }
 
   /// Redibuja solicitudes y ayudas (capa aparte, se refresca cuando cambian).
@@ -1046,10 +1487,6 @@ class _PantallaChoferState extends State<PantallaChofer> {
     if (c == null) return;
     try { await c.clearCircles(); } catch (_) { return; }
     try {
-      _yoCirculo = await c.addCircle(ml.CircleOptions(
-          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-          circleRadius: 10, circleColor: '#2E7D32',
-          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
       for (final s in solicitudes) {
         await c.addCircle(ml.CircleOptions(
             geometry: ml.LatLng(s.origen.latitude, s.origen.longitude),
@@ -1068,6 +1505,9 @@ class _PantallaChoferState extends State<PantallaChofer> {
             {'ayudaId': a['id']});
       }
     } catch (_) {}
+    // La flecha va aparte de los círculos (clearCircles no la borra).
+    await _crearMiFlecha();
+    _animarFlecha();
   }
 
   void _tapCirculo(ml.Circle circle) {
@@ -1089,10 +1529,6 @@ class _PantallaChoferState extends State<PantallaChofer> {
             geometry: ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
             lineColor: '#1565C0', lineWidth: 4));
       }
-      await c.addCircle(ml.CircleOptions(
-          geometry: ml.LatLng(miPos.latitude, miPos.longitude),
-          circleRadius: 10, circleColor: '#2E7D32',
-          circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
       if (v != null) {
         await c.addCircle(ml.CircleOptions(
             geometry: ml.LatLng(v.origen.latitude, v.origen.longitude),
@@ -1110,6 +1546,9 @@ class _PantallaChoferState extends State<PantallaChofer> {
             circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
       }
     } catch (_) {}
+    // Mi flecha (persiste aunque clearCircles la pase por alto).
+    await _crearMiFlecha();
+    _animarFlecha();
   }
 
   void _encuadrarViaje(List<LatLng> pts) {
@@ -1120,6 +1559,8 @@ class _PantallaChoferState extends State<PantallaChofer> {
 
   void iniciarEnvio(Viaje v) {
     detenerEnvio();
+    // Con viaje activo reporta posición cada 3 seg (el cliente ve el taxi moverse)
+    _ajustarTimerPos(rapido: true);
     // Re-calcula la mejor ruta cada 20 seg según a dónde vas
     timerRuta = Timer.periodic(const Duration(seconds: 20), (_) async {
       if (viajeActivo == null) return;
@@ -1135,6 +1576,8 @@ class _PantallaChoferState extends State<PantallaChofer> {
   void detenerEnvio() {
     timerRuta?.cancel();
     timerRuta = null;
+    // Sin viaje activo vuelve al ritmo normal (cada 10 seg, ahorra batería)
+    _ajustarTimerPos(rapido: false);
   }
 
   void toggleOnline(bool v) {
@@ -1145,7 +1588,6 @@ class _PantallaChoferState extends State<PantallaChofer> {
     Sistema.setOnline(v);
     ApiChofer.setOnline(v);
     if (v) _cargar();
-    snack(v ? 'Listo para recibir viajes' : 'Desconectado');
   }
 
   Viaje _parse(Map m) {
@@ -1183,6 +1625,12 @@ class _PantallaChoferState extends State<PantallaChofer> {
       equipaje: (m['equipaje'] == 1 || m['equipaje'] == true),
       paradas: paradasList,
       paradasPos: paradasPos,
+      tarifaFijaUsd: (m['tarifa_fija_usd'] as num?)?.toDouble(),
+      tarifaFijaNombre: (m['tarifa_fija_nombre'] ?? '').toString().isEmpty ? null : m['tarifa_fija_nombre'].toString(),
+      base: (m['base'] as num?)?.toDouble(),
+      precioKm: (m['precio_km'] as num?)?.toDouble(),
+      recargoLluvia: (m['recargo_lluvia'] as num?)?.toDouble(),
+      miOferta: (m['miOferta'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -1205,6 +1653,15 @@ class _PantallaChoferState extends State<PantallaChofer> {
         if (n.isNotEmpty) { _dirCache[k] = n; if (mounted) setState(() => v.destinoTxt = n); }
       }
     }
+  }
+
+  // Consulta si hay reservas disponibles (para el punto rojo del icono).
+  Future<void> _revisarReservasPunto() async {
+    if (!online) { if (mounted) setState(() => hayReservas = false); return; }
+    try {
+      final r = await ApiChofer.reservasDisponibles();
+      if (mounted) setState(() => hayReservas = r.isNotEmpty);
+    } catch (_) {}
   }
 
   Future<void> _cargar() async {
@@ -1235,26 +1692,17 @@ class _PantallaChoferState extends State<PantallaChofer> {
     setState(() => cargando = true);
     try {
       await ApiChofer.aceptar(v.id);
-      setState(() { viajeActivo = v; faseViaje = 'esperando'; solicitudes = []; });
-      // Traza la ruta desde mi ubicación hasta el cliente (recogida).
-      // No forzamos encuadre: el mapa usa initialCameraFit al crearse.
-      try { miPos = await Gps.posicion(); } catch (_) {}
-      await trazar(miPos, v.origen, encuadrar: false);
-      iniciarEnvio(v);
-      ApiChofer.verViaje(v.id, (m) => aplicarEstadoViaje(m));
-      // Chequeo cada 8 seg por si el socket falla
-      timerChequeo?.cancel();
-      timerChequeo = Timer.periodic(const Duration(seconds: 8), (_) async {
-        if (viajeActivo == null) {
-          timerChequeo?.cancel();
-          return;
-        }
-        try {
-          aplicarEstadoViaje(await ApiChofer.estadoViaje(viajeActivo!.id));
-        } catch (_) {}
-      });
+      // Solo nos OFRECEMOS: el cliente verá todas las ofertas y elegirá una.
+      v.miOferta = DateTime.now().millisecondsSinceEpoch;
+      setState(() {});
+      snack('✅ Oferta enviada. Esperando que el cliente te elija.');
     } catch (e) {
-      snack('No se pudo aceptar: $e');
+      final msg = e.toString().replaceAll('Exception:', '').trim();
+      if (msg.toLowerCase().contains('disponible')) {
+        snack('⚠️ Ese viaje ya no está disponible (otro chofer lo tomó).');
+      } else {
+        snack('No se pudo ofertar: $msg');
+      }
       _cargar();
     }
     setState(() => cargando = false);
@@ -1335,10 +1783,55 @@ class _PantallaChoferState extends State<PantallaChofer> {
     setState(() {
       gananciasHoy += v.precio;
       historial.insert(0, {'id': v.id, 'precio': v.precio, 'km': v.km, 'hora': DateTime.now()});
-      snack('Cobrado ${v.precio.toStringAsFixed(0)} CUP');
       viajeActivo = null; faseViaje = ''; ruta = [];
       if (online) _cargar();
     });
+    if (mounted) _mostrarTicket(v);
+  }
+
+  Widget _lineaTicket(String a, String b, {bool negrita = false}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(children: [
+          Expanded(child: Text(a, style: TextStyle(fontWeight: negrita ? FontWeight.bold : FontWeight.normal))),
+          Text(b, style: TextStyle(fontWeight: negrita ? FontWeight.bold : FontWeight.normal)),
+        ]),
+      );
+
+  // Ticket del viaje (desglose del cobro) al terminar.
+  void _mostrarTicket(Viaje v) {
+    if (!mounted) return;
+    final base = v.base ?? 0;
+    final porKm = v.precioKm ?? 0;
+    final comision = v.precio * 0.15;
+    final rLluvia = v.recargoLluvia ?? 0;
+    final bruto = base + v.km * porKm;
+    final recargo = v.pago == 'transferencia' ? (v.precio - bruto - rLluvia).clamp(0, double.infinity).toDouble() : 0;
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Row(children: [
+          Icon(Icons.receipt_long, color: CM.navy), SizedBox(width: 8),
+          Text('Ticket del viaje'),
+        ]),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('#${v.id} · ${v.cliente}', style: const TextStyle(fontWeight: FontWeight.bold)),
+          const Divider(),
+          _lineaTicket('Precio base', '${base.toStringAsFixed(0)} CUP'),
+          _lineaTicket('Distancia', '${v.km.toStringAsFixed(1)} km'),
+          _lineaTicket('Precio por km', '${porKm.toStringAsFixed(0)} CUP'),
+          if (recargo > 0.5) _lineaTicket('Recargo transferencia', '${recargo.toStringAsFixed(0)} CUP'),
+          if (rLluvia > 0.5) _lineaTicket('🌧️ Recargo por lluvia', '${rLluvia.toStringAsFixed(0)} CUP'),
+          const Divider(),
+          _lineaTicket('Total', '${v.precio.toStringAsFixed(0)} CUP', negrita: true),
+          const SizedBox(height: 4),
+          Text('Método de pago: ${_etiquetaPago(v.pago)}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+          const Divider(),
+          _lineaTicket('Comisión (15%)', '−${comision.toStringAsFixed(0)} CUP'),
+          _lineaTicket('Recibes', '${(v.precio - comision).toStringAsFixed(0)} CUP', negrita: true),
+        ]),
+        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar'))],
+      ),
+    );
   }
 
   // Vista de viaje activo: mapa a pantalla completa + tarjeta de control
@@ -1347,7 +1840,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
     return Stack(children: [
       Positioned.fill(
         child: ml.MapLibreMap(
-          key: const ValueKey('mapa-chofer'),
+                  key: const ValueKey('mapa-chofer-busqueda'),
           styleString: 'https://tiles.openfreemap.org/styles/liberty',
           initialCameraPosition: ml.CameraPosition(
             target: ml.LatLng(v.origen.latitude, v.origen.longitude), zoom: 14),
@@ -1355,7 +1848,9 @@ class _PantallaChoferState extends State<PantallaChofer> {
           minMaxZoomPreference: const ml.MinMaxZoomPreference(3, 20),
           logoEnabled: false,
           attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
-          onMapCreated: (c) => _mlCtrl = c,
+          trackCameraPosition: true,
+          onCameraMove: _onCamaraMove,
+          onMapCreated: (c) { _mlCtrl = c; _yoFlecha = null; _posRender = null; },
           onStyleLoadedCallback: _estiloListoViaje,
         ),
       ),
@@ -1379,9 +1874,11 @@ class _PantallaChoferState extends State<PantallaChofer> {
               const SizedBox(width: 8),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(v.cliente, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: CM.navy)),
-                Text('${v.km.toStringAsFixed(1)} km • ${v.precio.toStringAsFixed(0)} CUP',
+                Text(v.esFijo
+                    ? '${v.tarifaFijaNombre ?? "Tarifa fija"} • \$${v.tarifaFijaUsd!.toStringAsFixed(0)} USD'
+                    : '${v.km.toStringAsFixed(1)} km • ${v.precio.toStringAsFixed(0)} CUP',
                     style: const TextStyle(color: Colors.grey)),
-                Text('${_etiquetaVehiculo(v.vehiculo)} • paga en ${v.pago}',
+                Text('${_etiquetaVehiculo(v.vehiculo)} · Método de pago: ${_etiquetaPago(v.pago)}',
                     style: const TextStyle(color: Colors.grey, fontSize: 13)),
               ])),
             ]),
@@ -1414,14 +1911,27 @@ class _PantallaChoferState extends State<PantallaChofer> {
                   label: const Text('LLEGAR AL PASAJERO',
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)))),
             if (faseViaje == 'llegado')
-              SizedBox(width: double.infinity, child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white, padding: const EdgeInsets.all(14)),
-                  onPressed: () { setState(() => faseViaje = 'encurso');
-                    ApiChofer.estado(v.id, 'encurso');
-                    trazar(miPos, v.destino, encuadrar: true, via: v.paradasPos); },
-                  icon: const Icon(Icons.play_arrow),
-                  label: const Text('INICIAR VIAJE',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)))),
+              Column(children: [
+                if (!(miPos != null && distM(miPos!, v.origen) <= 150))
+                  Container(width: double.infinity, padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(color: Colors.amber[100], borderRadius: BorderRadius.circular(8)),
+                    child: Text('🚩 Acércate al punto de recogida para iniciar'
+                        '${miPos != null ? ' (faltan ~${distM(miPos!, v.origen).toStringAsFixed(0)} m)' : ''}',
+                        style: const TextStyle(fontWeight: FontWeight.bold), textAlign: TextAlign.center)),
+                const SizedBox(height: 8),
+                SizedBox(width: double.infinity, child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: (miPos != null && distM(miPos!, v.origen) <= 150) ? Colors.green : Colors.grey,
+                        foregroundColor: Colors.white, padding: const EdgeInsets.all(14)),
+                    onPressed: (miPos != null && distM(miPos!, v.origen) <= 150)
+                        ? () { setState(() => faseViaje = 'encurso');
+                            ApiChofer.estado(v.id, 'encurso');
+                            trazar(miPos, v.destino, encuadrar: true, via: v.paradasPos); }
+                        : null,
+                    icon: const Icon(Icons.play_arrow),
+                    label: Text((miPos != null && distM(miPos!, v.origen) <= 150) ? 'INICIAR VIAJE' : 'ACÉRCATE AL PASAJERO',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)))),
+              ]),
             if (faseViaje == 'encurso')
               SizedBox(width: double.infinity, child: ElevatedButton.icon(
                   style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white, padding: const EdgeInsets.all(14)),
@@ -1486,6 +1996,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
   }
 
   Future<void> _emergencia() async {
+    if (soyEmergencia) { snack('Ya tienes una emergencia activa.'); return; }
     try {
       await ApiChofer.pedirAyuda(tipo: 'emergencia', subtipo: 'peligro');
       await _cargarAyuda();
@@ -1626,6 +2137,34 @@ class _PantallaChoferState extends State<PantallaChofer> {
         backgroundColor: CM.navy,
         foregroundColor: Colors.white,
         actions: [
+          IconButton(
+            onPressed: () async {
+              await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const NotificacionesChofer()));
+              _cargarNotificaciones();
+            },
+            tooltip: 'Notificaciones',
+            icon: Stack(clipBehavior: Clip.none, children: [
+              const Icon(Icons.notifications),
+              if (noLeidas > 0)
+                Positioned(right: -1, top: -1,
+                  child: Container(width: 11, height: 11,
+                    decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle))),
+            ])),
+          IconButton(
+            onPressed: () async {
+              await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ReservasChofer()));
+              _revisarReservasPunto();
+            },
+            tooltip: 'Reservas',
+            icon: Stack(clipBehavior: Clip.none, children: [
+              const Icon(Icons.event_available),
+              if (hayReservas)
+                Positioned(right: -1, top: -1,
+                  child: Container(width: 11, height: 11,
+                    decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle))),
+            ])),
           IconButton(onPressed: centrarme,
               icon: const Icon(Icons.my_location), tooltip: 'Mi GPS'),
           InkWell(
@@ -1648,7 +2187,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
               // Mapa a pantalla completa
               Positioned.fill(
                 child: ml.MapLibreMap(
-                  key: const ValueKey('mapa-chofer'),
+          key: const ValueKey('mapa-chofer-viaje'),
                   styleString: 'https://tiles.openfreemap.org/styles/liberty',
                   initialCameraPosition: ml.CameraPosition(
                     target: ml.LatLng(miPos.latitude, miPos.longitude), zoom: 12),
@@ -1656,7 +2195,9 @@ class _PantallaChoferState extends State<PantallaChofer> {
                   minMaxZoomPreference: const ml.MinMaxZoomPreference(3, 20),
                   logoEnabled: false,
                   attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
-                  onMapCreated: (c) { _mlCtrl = c; c.onCircleTapped.add(_tapCirculo); },
+                  trackCameraPosition: true,
+                  onCameraMove: _onCamaraMove,
+                  onMapCreated: (c) { _mlCtrl = c; _yoFlecha = null; _posRender = null; c.onCircleTapped.add(_tapCirculo); },
                   onStyleLoadedCallback: _estiloListoBusqueda,
                 ),
               ),
@@ -1686,7 +2227,7 @@ class _PantallaChoferState extends State<PantallaChofer> {
                     Text(online ? 'Listo para recibir viajes' : 'Desconectado',
                         style: TextStyle(fontWeight: FontWeight.bold,
                             color: online ? CM.navy : Colors.grey)),
-                    Switch(value: online, activeColor: CM.navy, onChanged: toggleOnline),
+                    Switch(value: online, activeThumbColor: CM.navy, onChanged: toggleOnline),
                   ]),
                 ))),
               // Tarjeta blanca con las solicitudes (solo cuando hay)
@@ -1707,23 +2248,47 @@ class _PantallaChoferState extends State<PantallaChofer> {
                     Flexible(child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 0, 8, 8), children: [
                       ...solicitudes.map((s) => Card(
                             color: Colors.amber[50],
-                            child: Padding(padding: const EdgeInsets.all(10),
+                            child: Padding(padding: const EdgeInsets.all(12),
                               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text('#${s.id} • ${s.cliente}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                                Text('📍 ${s.origenTxt}\n🏁 ${s.destinoTxt}\n${s.km.toStringAsFixed(1)} km • ~${s.min.toStringAsFixed(0)} min • ${s.precio.toStringAsFixed(0)} CUP\n${_etiquetaVehiculo(s.vehiculo)} • ${s.pago}'),
-                                const SizedBox(height: 4),
+                                Row(children: [
+                                  Expanded(child: Text('#${s.id} · ${s.cliente}',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15))),
+                                  Text(s.esFijo ? '\$${s.tarifaFijaUsd!.toStringAsFixed(0)} USD' : '${s.precio.toStringAsFixed(0)} CUP',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: CM.navy)),
+                                ]),
+                                if (s.esFijo)
+                                  Text('📋 ${s.tarifaFijaNombre ?? 'Tarifa fija'}',
+                                      style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
+                                const SizedBox(height: 6),
+                                Text('📍 ${s.origenTxt}\n🏁 ${s.destinoTxt}', style: const TextStyle(fontSize: 13)),
+                                const SizedBox(height: 6),
+                                Text(s.esFijo ? 'Tarifa fija' : '${s.km.toStringAsFixed(1)} km · ~${s.min.toStringAsFixed(0)} min',
+                                    style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                                const SizedBox(height: 8),
+                                Wrap(spacing: 8, runSpacing: 6, children: [
+                                  _chip(_etiquetaVehiculo(s.vehiculo)),
+                                  _chip('Método de pago: ${_etiquetaPago(s.pago)}',
+                                      color: s.pago == 'billetera' ? Colors.green.shade50
+                                          : (s.pago == 'transferencia' ? Colors.blue.shade50 : Colors.orange.shade50)),
+                                ]),
+                                const SizedBox(height: 6),
                                 Text(_detallesViaje(s), style: const TextStyle(fontSize: 12.5, color: CM.navy, fontWeight: FontWeight.w600)),
                                 const SizedBox(height: 8),
-                                Row(children: [
-                                  Expanded(child: ElevatedButton(
-                                      style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
-                                      onPressed: cargando ? null : () => aceptar(s),
-                                      child: const Text('ACEPTAR'))),
-                                  const SizedBox(width: 8),
-                                  Expanded(child: OutlinedButton(
-                                      onPressed: () => rechazar(s),
-                                      child: const Text('Rechazar'))),
-                                ]),
+                                if (s.miOferta > 0)
+                                  const Padding(padding: EdgeInsets.symmetric(vertical: 6),
+                                    child: Text('✓ Ya te ofreciste · esperando que el cliente te elija',
+                                        style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)))
+                                else
+                                  Row(children: [
+                                    Expanded(child: ElevatedButton(
+                                        style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+                                        onPressed: cargando ? null : () => aceptar(s),
+                                        child: const Text('ACEPTAR'))),
+                                    const SizedBox(width: 8),
+                                    Expanded(child: OutlinedButton(
+                                        onPressed: () => rechazar(s),
+                                        child: const Text('Rechazar'))),
+                                  ]),
                               ])),
                           )),
                     ])),
@@ -1735,6 +2300,107 @@ class _PantallaChoferState extends State<PantallaChofer> {
 }
 
 // Mi perfil chofer: foto, carro, rating, editar
+// Ticket del viaje desde un Map (para el historial).
+Future<void> mostrarTicketMap(BuildContext context, Map d) {
+  Widget linea(String a, String b, {bool negrita = false}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(children: [
+          Expanded(child: Text(a, style: TextStyle(fontWeight: negrita ? FontWeight.bold : FontWeight.normal))),
+          Text(b, style: TextStyle(fontWeight: negrita ? FontWeight.bold : FontWeight.normal)),
+        ]),
+      );
+  final base = (d['base'] as num?)?.toDouble() ?? 0;
+  final porKm = (d['precio_km'] as num?)?.toDouble() ?? 0;
+  final km = (d['km'] as num?)?.toDouble() ?? 0;
+  final precio = (d['precio'] as num?)?.toDouble() ?? 0;
+  final pago = (d['pago'] ?? 'efectivo').toString();
+  final bruto = base + km * porKm;
+  final rLluvia = (d['recargo_lluvia'] as num?)?.toDouble() ?? 0;
+  final recargo = pago == 'transferencia' ? (precio - bruto - rLluvia).clamp(0, double.infinity).toDouble() : 0;
+  final comision = precio * 0.15;
+  final etiqueta = pago == 'billetera' ? '💳 Billetera' : (pago == 'transferencia' ? '📲 Transferencia' : '💵 Efectivo');
+  return showDialog<void>(
+    context: context,
+    builder: (_) => AlertDialog(
+      title: const Row(children: [Icon(Icons.receipt_long, color: CM.navy), SizedBox(width: 8), Text('Ticket del viaje')]),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('#${d['id']} · ${(d['clienteNombre'] ?? 'Cliente').toString()}', style: const TextStyle(fontWeight: FontWeight.bold)),
+        const Divider(),
+        linea('Precio base', '${base.toStringAsFixed(0)} CUP'),
+        linea('Distancia', '${km.toStringAsFixed(1)} km'),
+        linea('Precio por km', '${porKm.toStringAsFixed(0)} CUP'),
+        if (recargo > 0.5) linea('Recargo transferencia', '${recargo.toStringAsFixed(0)} CUP'),
+        if (rLluvia > 0.5) linea('🌧️ Recargo por lluvia', '${rLluvia.toStringAsFixed(0)} CUP'),
+        const Divider(),
+        linea('Total', '${precio.toStringAsFixed(0)} CUP', negrita: true),
+        Text('Método de pago: $etiqueta', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+        const Divider(),
+        linea('Comisión (15%)', '−${comision.toStringAsFixed(0)} CUP'),
+        linea('Recibes', '${(precio - comision).toStringAsFixed(0)} CUP', negrita: true),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar'))],
+    ),
+  );
+}
+
+// Historial de viajes del chofer (para ver sus tickets).
+class MisViajesChofer extends StatefulWidget {
+  const MisViajesChofer({super.key});
+  @override
+  State<MisViajesChofer> createState() => _MisViajesChoferState();
+}
+class _MisViajesChoferState extends State<MisViajesChofer> {
+  List? viajes; String? error;
+  @override
+  void initState() {
+    super.initState();
+    ApiChofer.misViajes().then((v) => setState(() => viajes = v)).catchError((e) => setState(() => error = '$e'));
+  }
+  String fecha(int ms) {
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    final p = (int n) => n.toString().padLeft(2, '0');
+    return '${p(d.day)}/${p(d.month)}/${p(d.year)} ${p(d.hour)}:${p(d.minute)}';
+  }
+  @override
+  Widget build(BuildContext context) {
+    Widget cuerpo;
+    if (viajes == null && error == null) {
+      cuerpo = const Center(child: CircularProgressIndicator());
+    } else if (error != null) {
+      cuerpo = Center(child: Text('Error: $error'));
+    } else if (viajes!.isEmpty) {
+      cuerpo = const Center(child: Text('Aún no tienes viajes.', textAlign: TextAlign.center));
+    } else {
+      cuerpo = RefreshIndicator(
+        onRefresh: () async { final v = await ApiChofer.misViajes(); setState(() => viajes = v); },
+        child: ListView.builder(
+          padding: const EdgeInsets.all(12),
+          itemCount: viajes!.length,
+          itemBuilder: (_, i) {
+            final v = Map<String, dynamic>.from(viajes![i] as Map);
+            final est = (v['status'] ?? '').toString();
+            final dDir = (v['dDireccion'] ?? '').toString().trim();
+            return Card(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              child: ListTile(
+                onTap: () => mostrarTicketMap(context, v),
+                leading: const CircleAvatar(backgroundColor: CM.navy, child: Icon(Icons.receipt_long, color: CM.gold, size: 20)),
+                title: Text('${(v['km'] as num?)?.toStringAsFixed(1) ?? '-'} km • ${(v['precio'] as num?)?.toStringAsFixed(0) ?? '-'} CUP', style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text('${fecha((v['creado'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch)}\n🏁 ${dDir.isNotEmpty ? dDir : 'Destino'}\nCliente: ${v['clienteNombre'] ?? '—'}'),
+                trailing: Text(est, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: est == 'terminado' ? Colors.green : Colors.grey)),
+              ),
+            );
+          },
+        ),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(title: const Text('Mis viajes'), backgroundColor: CM.navy, foregroundColor: Colors.white),
+      body: cuerpo,
+    );
+  }
+}
+
 class PerfilChofer extends StatefulWidget {
   const PerfilChofer({super.key});
   @override
@@ -1745,7 +2411,9 @@ class _PerfilChoferState extends State<PerfilChofer> {
   Map<String, dynamic>? datos;
   List<Map<String, dynamic>> tarifas = [];
   bool avisosAyuda = true;
+  bool radioTodos = true;
   final nombreC = TextEditingController(), carroC = TextEditingController(), chapaC = TextEditingController();
+  final radioKmC = TextEditingController(text: '3');
   @override
   void initState() {
     super.initState();
@@ -1757,6 +2425,8 @@ class _PerfilChoferState extends State<PerfilChofer> {
       nombreC.text = (d['nombre'] ?? '').toString();
       carroC.text = (d['carro'] ?? '').toString();
       chapaC.text = (d['chapa'] ?? '').toString();
+      radioTodos = ((d['radio_todos'] ?? 1) == 1);
+      radioKmC.text = '${((d['radio_km'] as num?) ?? 3).toStringAsFixed(0)}';
     })).catchError((e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
     });
@@ -1841,7 +2511,7 @@ class _PerfilChoferState extends State<PerfilChofer> {
                 },
                 child: Container(width: double.infinity, padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: CM.navy.withOpacity(0.25), width: 1.5)),
+                      border: Border.all(color: CM.navy.withValues(alpha: 0.25), width: 1.5)),
                   child: Row(children: [
                     const Icon(Icons.garage, color: CM.navy, size: 28),
                     const SizedBox(width: 12),
@@ -1850,6 +2520,24 @@ class _PerfilChoferState extends State<PerfilChofer> {
                       Text('Gestiona tus vehículos y con cuál trabajas hoy', style: TextStyle(color: Colors.black54, fontSize: 12)),
                     ])),
                     const Icon(Icons.chevron_right, color: CM.navy),
+                  ])),
+              ),
+              const SizedBox(height: 12),
+              const SizedBox(height: 12),
+              // Mis viajes (tickets)
+              InkWell(
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const MisViajesChofer())),
+                child: Container(width: double.infinity, padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: CM.navy.withValues(alpha: 0.25), width: 1.5)),
+                  child: const Row(children: [
+                    Icon(Icons.receipt_long, color: CM.navy, size: 28),
+                    SizedBox(width: 12),
+                    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Mis viajes', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: CM.navy)),
+                      Text('Mira los tickets de tus viajes', style: TextStyle(color: Colors.black54, fontSize: 12)),
+                    ])),
+                    Icon(Icons.chevron_right, color: CM.navy),
                   ])),
               ),
               const SizedBox(height: 12),
@@ -1914,18 +2602,41 @@ class _PerfilChoferState extends State<PerfilChofer> {
               TextField(controller: chapaC, decoration: const InputDecoration(labelText: 'Matrícula')),
               const SizedBox(height: 10),
               Text('Estado: ${(d?['aprobado'] ?? 0) == 1 ? "✅ Aprobado" : "⏳ Pendiente de aprobación"}'),
+              const Divider(height: 26),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: radioTodos,
+                activeThumbColor: CM.navy,
+                title: const Text('Recibir todos los viajes',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+                subtitle: const Text('Apágalo para recibir solo los viajes dentro de tu radio'),
+                onChanged: (v) => setState(() => radioTodos = v),
+              ),
+              if (!radioTodos) ...[
+                const SizedBox(height: 4),
+                TextField(
+                  controller: radioKmC,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Radio de alcance (km)',
+                    helperText: 'Solo verás viajes a menos de esa distancia de ti',
+                    border: OutlineInputBorder()),
+                ),
+              ],
               const SizedBox(height: 10),
               SizedBox(width: double.infinity, child: ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white),
                 onPressed: () async {
-                  await ApiChofer.guardarPerfil(nombre: nombreC.text.trim(), carro: carroC.text.trim(), chapa: chapaC.text.trim());
+                  await ApiChofer.guardarPerfil(
+                      nombre: nombreC.text.trim(), carro: carroC.text.trim(), chapa: chapaC.text.trim(),
+                      radioKm: double.tryParse(radioKmC.text.trim()) ?? 3, radioTodos: radioTodos);
                   if (context.mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Guardado'))); Navigator.pop(context); }
                 }, child: const Text('GUARDAR'))),
               const SizedBox(height: 6),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 value: avisosAyuda,
-                activeColor: CM.navy,
+                activeThumbColor: CM.navy,
                 title: const Text('Recibir avisos de ayuda en la vía',
                     style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
                 subtitle: const Text('Si lo apagas, no te suenan las ayudas de otros choferes'),
@@ -1983,7 +2694,7 @@ class RecargarSaldo extends StatefulWidget {
 class _RecargarSaldoState extends State<RecargarSaldo> {
   Map<String, dynamic>? datos;
   final montoC = TextEditingController();
-  String? comprobante;
+  final comprobanteC = TextEditingController();
   bool enviando = false;
 
   @override
@@ -2008,11 +2719,14 @@ class _RecargarSaldoState extends State<RecargarSaldo> {
     final monto = double.tryParse(montoC.text.trim()) ?? 0;
     final min = (datos?['recarga_minima'] as num?)?.toDouble() ?? 1500;
     if (monto < min) { _snack('La recarga mínima es ${min.toStringAsFixed(0)} CUP'); return; }
-    if (comprobante == null) { _snack('Sube la foto del comprobante'); return; }
+    if (comprobanteC.text.trim().isEmpty) { _snack('Copia y pega el texto de tu comprobante'); return; }
     setState(() => enviando = true);
     try {
-      await ApiChofer.recargar(monto, comprobante!);
-      if (mounted) { _snack('Recarga enviada. Espera la aprobación del administrador.'); Navigator.pop(context); }
+      final estado = await ApiChofer.recargar(monto, comprobanteC.text.trim());
+      if (mounted) {
+        _snack(estado == 'aprobada' ? '¡Recarga acreditada! Ya tienes el saldo.' : 'Recarga enviada. Quedó en revisión.');
+        Navigator.pop(context);
+      }
     } catch (e) {
       if (mounted) _snack('Error: $e');
     }
@@ -2026,8 +2740,8 @@ class _RecargarSaldoState extends State<RecargarSaldo> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(40),
-        border: Border.all(color: CM.navy.withOpacity(0.18)),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 8, offset: const Offset(0, 3))],
+        border: Border.all(color: CM.navy.withValues(alpha: 0.18)),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 8, offset: const Offset(0, 3))],
       ),
       child: Row(children: [
         Icon(icono, color: CM.navy, size: 24),
@@ -2091,18 +2805,30 @@ class _RecargarSaldoState extends State<RecargarSaldo> {
               Text('${datos!['datos_pago']}', style: const TextStyle(color: Colors.black54, fontSize: 12.5)),
             ],
             const SizedBox(height: 4),
-            const Text('Luego sube la foto del comprobante aquí abajo.',
+            const Text('Luego copia y pega el texto de tu comprobante aquí abajo.',
                 style: TextStyle(color: Colors.grey, fontSize: 12.5)),
+          ])),
+        const SizedBox(height: 16),
+        Container(padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: const Color(0xFFFFF8E1), borderRadius: BorderRadius.circular(12), border: Border.all(color: CM.gold)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Para que se acredite automáticamente', style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+            const SizedBox(height: 6),
+            const Text('Al transferir en Transfermóvil, marca la casilla "El destinatario recibe mi número de móvil" (la primera):',
+                style: TextStyle(fontSize: 12.5, color: Colors.black87)),
+            const SizedBox(height: 8),
+            ClipRRect(borderRadius: BorderRadius.circular(8),
+              child: Image.asset('assets/ejemplo_movil.png', fit: BoxFit.contain)),
           ])),
         const SizedBox(height: 16),
         TextField(controller: montoC, keyboardType: TextInputType.number,
           decoration: InputDecoration(labelText: 'Monto a recargar (mínimo ${minRec.toStringAsFixed(0)})', border: const OutlineInputBorder())),
         const SizedBox(height: 12),
-        CajaFoto(etiqueta: 'Foto del comprobante', path: comprobante, icono: Icons.receipt_long,
-          onTap: () async {
-            final p = await elegirImagen();
-            if (p != null) setState(() => comprobante = p);
-          }),
+        TextField(controller: comprobanteC, maxLines: 4, minLines: 2,
+          decoration: const InputDecoration(
+            labelText: 'Copie y pegue aquí su comprobante de pago',
+            hintText: 'Pega el texto del mensaje de la transferencia',
+            border: OutlineInputBorder(), alignLabelWithHint: true)),
         const SizedBox(height: 16),
         SizedBox(width: double.infinity, child: ElevatedButton.icon(
           style: ElevatedButton.styleFrom(backgroundColor: CM.gold, foregroundColor: CM.navy, padding: const EdgeInsets.all(15)),
@@ -2288,7 +3014,7 @@ class _MiGarajeState extends State<MiGaraje> {
                             Text('${v['color'] ?? ''} · ${v['chapa'] ?? ''}'.trim(), style: const TextStyle(color: Colors.black54, fontSize: 12)),
                             const SizedBox(height: 4),
                             Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(color: colorEstado.withOpacity(0.15), borderRadius: BorderRadius.circular(20)),
+                              decoration: BoxDecoration(color: colorEstado.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(20)),
                               child: Text(estado, style: TextStyle(color: colorEstado, fontWeight: FontWeight.bold, fontSize: 12))),
                             if (rechazado && (v['motivo'] ?? '').toString().isNotEmpty)
                               Padding(padding: const EdgeInsets.only(top: 4),
@@ -2538,6 +3264,205 @@ class _ChatSoporteState extends State<ChatSoporte> {
           ),
         ),
       ]),
+    );
+  }
+}
+
+// ---------------- RESERVAS (vista del chofer) ----------------
+class ReservasChofer extends StatefulWidget {
+  const ReservasChofer({super.key});
+  @override
+  State<ReservasChofer> createState() => _ReservasChoferState();
+}
+
+class _ReservasChoferState extends State<ReservasChofer> with SingleTickerProviderStateMixin {
+  late TabController _tab;
+  List<Map<String, dynamic>> disponibles = [];
+  List<Map<String, dynamic>> misReservas = [];
+  bool cargando = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _tab = TabController(length: 2, vsync: this);
+    _cargar();
+  }
+
+  @override
+  void dispose() { _tab.dispose(); super.dispose(); }
+
+  Future<void> _cargar() async {
+    try {
+      final d = await ApiChofer.reservasDisponibles();
+      final m = await ApiChofer.reservasChofer();
+      if (!mounted) return;
+      setState(() { disponibles = d; misReservas = m; cargando = false; });
+    } catch (_) {
+      if (mounted) setState(() => cargando = false);
+    }
+  }
+
+  String _fechaHora(Map<String, dynamic> r) {
+    final f = (r['fecha'] ?? '').toString();
+    final h = (r['hora'] ?? '').toString();
+    return '$f  $h';
+  }
+
+  Future<void> _aceptar(Map<String, dynamic> r) async {
+    try {
+      await ApiChofer.aceptarReserva((r['id'] as num).toInt());
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Reserva confirmada. El cliente fue avisado.')));
+      _cargar();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Widget _tarjeta(Map<String, dynamic> r, {bool conBoton = false}) {
+    final est = (r['status'] ?? '').toString();
+    final color = est == 'confirmada' ? Colors.green : est == 'cancelada' ? Colors.red : Colors.orange;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withValues(alpha: 0.4), width: 1.5)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.event, color: CM.navy, size: 20),
+          const SizedBox(width: 6),
+          Expanded(child: Text(_fechaHora(r),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: CM.navy))),
+          Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(color: color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(20)),
+            child: Text(est == 'confirmada' ? 'Confirmada' : est == 'disponible' ? 'Disponible' : 'Cancelada',
+                style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 12))),
+        ]),
+        const SizedBox(height: 8),
+        Text('📍 ${(r['oDireccion'] ?? 'Origen').toString()}',
+            style: const TextStyle(fontSize: 14)),
+        Text('🏁 ${(r['dDireccion'] ?? 'Destino').toString()}',
+            style: const TextStyle(fontSize: 14)),
+        const SizedBox(height: 4),
+        if (((r['km'] as num?)?.toDouble() ?? 0) == 0)
+          Text('💵 \$${(r['precio'] as num?)?.toStringAsFixed(0) ?? '0'} USD (tarifa fija)',
+              style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 13.5))
+        else
+          Text('${(r['km'] as num?)?.toStringAsFixed(1) ?? '0'} km • ~${((r['km'] as num?)?.toDouble() ?? 0) / 30 * 60}.0 min • ${(r['precio'] as num?)?.toStringAsFixed(0) ?? '0'} CUP',
+              style: const TextStyle(color: Colors.grey, fontSize: 13)),
+        Text('${_etiquetaVeh(r['vehiculo'])} • paga en ${r['pago'] ?? 'efectivo'}',
+            style: const TextStyle(color: Colors.grey, fontSize: 13)),
+        if (conBoton) ...[
+          const SizedBox(height: 10),
+          SizedBox(width: double.infinity, child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+            onPressed: () => _aceptar(r),
+            icon: const Icon(Icons.check_circle),
+            label: const Text('CONFIRMAR RESERVA'))),
+        ],
+      ]),
+    );
+  }
+
+  String _etiquetaVeh(dynamic id) {
+    switch (id.toString()) {
+      case 'moto': return '🏍️ Moto';
+      case 'triciclo': return '🚲 Triciclo';
+      case 'confort': return '🚙 Confort';
+      default: return '🚗 Auto básico';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Reservas'),
+        backgroundColor: CM.navy, foregroundColor: Colors.white,
+        bottom: TabBar(controller: _tab, indicatorColor: CM.gold, tabs: const [
+          Tab(text: 'Disponibles'), Tab(text: 'Confirmadas'),
+        ]),
+      ),
+      body: cargando
+          ? const Center(child: CircularProgressIndicator())
+          : TabBarView(controller: _tab, children: [
+              RefreshIndicator(onRefresh: _cargar, child: disponibles.isEmpty
+                  ? ListView(children: const [Padding(padding: EdgeInsets.all(40),
+                      child: Center(child: Text('No hay reservas disponibles ahora.')))])
+                  : ListView(padding: const EdgeInsets.all(12),
+                      children: disponibles.map((r) => _tarjeta(r, conBoton: true)).toList())),
+              RefreshIndicator(onRefresh: _cargar, child: misReservas.isEmpty
+                  ? ListView(children: const [Padding(padding: EdgeInsets.all(40),
+                      child: Center(child: Text('No tienes reservas confirmadas.')))])
+                  : ListView(padding: const EdgeInsets.all(12),
+                      children: misReservas.map((r) => _tarjeta(r)).toList())),
+            ]),
+    );
+  }
+}
+
+// ==================== NOTIFICACIONES (chofer) ====================
+class NotificacionesChofer extends StatefulWidget {
+  const NotificacionesChofer({super.key});
+  @override
+  State<NotificacionesChofer> createState() => _NotificacionesChoferState();
+}
+
+class _NotificacionesChoferState extends State<NotificacionesChofer> {
+  List<Map<String, dynamic>>? lista;
+
+  @override
+  void initState() { super.initState(); _cargar(); }
+
+  Future<void> _cargar() async {
+    final r = await ApiChofer.notificaciones();
+    if (!mounted) return;
+    final l = (r['notificaciones'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    setState(() => lista = l);
+    // Al abrirlas, se marcan como leídas (quita el puntito rojo).
+    for (final n in l) {
+      if (n['leida'] != 1) { try { await ApiChofer.leerNotificacion((n['id'] as num).toInt()); } catch (_) {} }
+    }
+  }
+
+  Future<void> _borrar(int id) async {
+    try { await ApiChofer.borrarNotificacion(id); } catch (_) {}
+    if (mounted) setState(() => lista?.removeWhere((x) => x['id'] == id));
+  }
+
+  String _fecha(int? ms) {
+    if (ms == null) return '';
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(d.day)}/${two(d.month)}/${d.year} ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF3F5F9),
+      appBar: AppBar(title: const Text('Notificaciones'), backgroundColor: CM.navy, foregroundColor: Colors.white),
+      body: RefreshIndicator(onRefresh: _cargar, child: _cuerpo()),
+    );
+  }
+
+  Widget _cuerpo() {
+    if (lista == null) return const Center(child: CircularProgressIndicator());
+    if (lista!.isEmpty) return ListView(children: const [Padding(padding: EdgeInsets.all(24), child: Text('No tienes notificaciones.'))]);
+    return ListView.builder(
+      padding: const EdgeInsets.all(12),
+      itemCount: lista!.length,
+      itemBuilder: (_, i) {
+        final n = lista![i];
+        return Card(child: ListTile(
+          leading: const Icon(Icons.notifications, color: CM.navy),
+          title: Text('${n['titulo'] ?? 'Notificación'}', style: const TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: Text('${n['mensaje'] ?? ''}\n${_fecha((n['creado'] as num?)?.toInt())}'),
+          isThreeLine: true,
+          trailing: IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red),
+              tooltip: 'Eliminar', onPressed: () => _borrar((n['id'] as num).toInt())),
+        ));
+      },
     );
   }
 }

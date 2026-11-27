@@ -88,9 +88,9 @@ class ApiAdmin {
         headers: headers(), body: json.encode({'driverId': id}));
   }
 
-  static Future<void> rechazar(String id, {String motivo = ''}) async {
+  static Future<void> rechazar(String id, {String motivo = '', String? campo}) async {
     await http.post(Uri.parse('$base/admin/rechazar'),
-        headers: headers(), body: json.encode({'driverId': id, 'motivo': motivo}));
+        headers: headers(), body: json.encode({'driverId': id, 'motivo': motivo, if (campo != null && campo.isNotEmpty) 'campo': campo}));
   }
 
   static Future<void> eliminar(String id) async {
@@ -163,6 +163,71 @@ class ApiAdmin {
         headers: headers(), body: json.encode({'id': id}));
   }
 
+  // ---- Recargas SMS en revisión ----
+  static Future<List<Map<String, dynamic>>> recargasSmsPend() async {
+    final r = await http.get(Uri.parse('$base/admin/recargas-sms-pend'), headers: headers())
+        .timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw 'No autorizado';
+    return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  static Future<String?> aprobarRecargaSms(
+      {required int id, required String telefono, required num monto}) async {
+    final r = await http.post(Uri.parse('$base/admin/recarga-sms/aprobar'),
+        headers: headers(), body: json.encode({'id': id, 'telefono': telefono, 'monto': monto}));
+    if (r.statusCode != 200) {
+      try {
+        return (json.decode(r.body)['error'] ?? 'No se pudo acreditar').toString();
+      } catch (_) {
+        return 'No se pudo acreditar';
+      }
+    }
+    return null;
+  }
+
+  static Future<void> rechazarRecargaSms(int id) async {
+    await http.post(Uri.parse('$base/admin/recarga-sms/rechazar'),
+        headers: headers(), body: json.encode({'id': id}));
+  }
+
+  // ---- Recargas manuales de clientes (comprobante pegado) ----
+  static Future<List<Map<String, dynamic>>> recargasCliente() async {
+    final r = await http.get(Uri.parse('$base/admin/recargas-cliente'), headers: headers())
+        .timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw 'No autorizado';
+    return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  static Future<String?> aprobarRecargaCliente({required int id, required num monto}) async {
+    final r = await http.post(Uri.parse('$base/admin/recarga-cliente/aprobar'),
+        headers: headers(), body: json.encode({'id': id, 'monto': monto}));
+    if (r.statusCode != 200) {
+      try { return (json.decode(r.body)['error'] ?? 'No se pudo acreditar').toString(); } catch (_) { return 'No se pudo acreditar'; }
+    }
+    return null;
+  }
+
+  static Future<void> rechazarRecargaCliente(int id) async {
+    await http.post(Uri.parse('$base/admin/recarga-cliente/rechazar'),
+        headers: headers(), body: json.encode({'id': id}));
+  }
+
+  // ---- Notificaciones a choferes ----
+  static Future<List<Map<String, dynamic>>> notificaciones() async {
+    final r = await http.get(Uri.parse('$base/admin/notificaciones'), headers: headers())
+        .timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw 'No autorizado';
+    return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+  static Future<void> enviarNotificacion({required String titulo, required String mensaje}) async {
+    await http.post(Uri.parse('$base/admin/notificacion'),
+        headers: headers(), body: json.encode({'titulo': titulo, 'mensaje': mensaje}));
+  }
+  static Future<void> eliminarNotificacion(int id) async {
+    await http.post(Uri.parse('$base/admin/notificacion/eliminar'),
+        headers: headers(), body: json.encode({'id': id}));
+  }
+
   static Future<List<Map<String, dynamic>>> saldos() async {
     final r = await http.get(Uri.parse('$base/admin/saldos'), headers: headers())
         .timeout(const Duration(seconds: 20));
@@ -206,6 +271,24 @@ class ApiAdmin {
 
   static Future<void> eliminarOperador(String id) async {
     await http.post(Uri.parse('$base/admin/operadores/eliminar'),
+        headers: headers(), body: json.encode({'id': id}));
+  }
+
+  // ---- Tarifas fijas (aeropuerto, interprovincial) ----
+  static Future<List<Map<String, dynamic>>> tarifasFijas() async {
+    final r = await http.get(Uri.parse('$base/admin/tarifas-fijas'), headers: headers());
+    if (r.statusCode != 200) return [];
+    return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  static Future<void> guardarTarifaFija(Map<String, dynamic> t) async {
+    final r = await http.post(Uri.parse('$base/admin/tarifas-fijas'),
+        headers: headers(), body: json.encode(t));
+    if (r.statusCode != 200) throw (json.decode(r.body)['error'] ?? 'no se pudo guardar');
+  }
+
+  static Future<void> eliminarTarifaFija(int id) async {
+    await http.post(Uri.parse('$base/admin/tarifas-fijas/eliminar'),
         headers: headers(), body: json.encode({'id': id}));
   }
 }

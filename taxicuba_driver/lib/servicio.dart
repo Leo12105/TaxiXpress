@@ -16,4 +16,11 @@ class ServicioChofer {
       await _canal.invokeMethod('detener');
     } catch (_) {}
   }
+
+  /// Pide todos los permisos de una vez (al entrar al mapa).
+  static Future<void> pedirPermisos() async {
+    try {
+      await _canal.invokeMethod('pedirPermisos');
+    } catch (_) {}
+  }
 }

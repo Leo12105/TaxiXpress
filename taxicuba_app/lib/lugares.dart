@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import 'api.dart';
@@ -12,7 +11,7 @@ class Lugares {
   static Future<String> nombreDe(LatLng p) async {
     try {
       final u = Uri.parse('${Api.base}/reversa?lat=${p.latitude}&lng=${p.longitude}');
-      final r = await http.get(u).timeout(const Duration(seconds: 12));
+      final r = await Api.cliente.get(u).timeout(const Duration(seconds: 25));
       if (r.statusCode == 200) {
         final j = json.decode(r.body) as Map<String, dynamic>;
         final n = (j['nombre'] ?? '').toString();
@@ -30,7 +29,7 @@ class Lugares {
     if (q.trim().length < 3) return [];
     try {
       final u = Uri.parse('${Api.base}/buscar?q=${Uri.encodeComponent(q.trim())}');
-      final r = await http.get(u).timeout(const Duration(seconds: 14));
+      final r = await Api.cliente.get(u).timeout(const Duration(seconds: 25));
       if (r.statusCode != 200) return [];
       final lista = json.decode(r.body) as List;
       return lista.map((e) {

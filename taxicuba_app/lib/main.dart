@@ -2,18 +2,39 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'sms.dart';
 import 'api.dart';
+import 'actualizacion.dart';
 import 'gps.dart';
 import 'lugares.dart';
 import 'telefono.dart';
 import 'splash.dart';
 import 'sistema.dart';
+
+// Teléfono cubano (móvil): +53 + 8 dígitos que empiezan en 5.
+String telLocal(String entrada) {
+  var d = entrada.replaceAll(RegExp(r'\D'), '');
+  if (d.startsWith('53')) d = d.substring(2);
+  while (d.startsWith('53') && d.length > 8) { d = d.substring(2); }
+  return d;
+}
+bool telValido(String entrada) => RegExp(r'^5\d{7}$').hasMatch(telLocal(entrada));
+String telCompleto(String entrada) => '+53${telLocal(entrada)}';
+
+// El nombre debe tener solo letras (con acentos/ñ), espacios, ' . - ; sin números.
+bool nombreValido(String entrada) {
+  final s = entrada.trim();
+  if (s.isEmpty) return false;
+  if (!RegExp(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' .-]+$").hasMatch(s)) return false;
+  return RegExp(r'[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]').allMatches(s).length >= 2;
+}
 
 // Identidad TaxiXpress — "Tu viaje, más cerca"
 class CM {
@@ -26,7 +47,78 @@ class CM {
   ];
 }
 
+// Reintenta una operación de red (conexiones lentas/inestables, típicas de Cuba).
+bool _esErrorRed(Object e) {
+  final s = e.toString().toLowerCase();
+  return s.contains('socketexception') || s.contains('timeoutexception') ||
+      s.contains('clientexception') || s.contains('timed out') ||
+      s.contains('failed host lookup') || s.contains('connection') ||
+      s.contains('network');
+}
+
+Future<T> _conReintentos<T>(Future<T> Function() fn, {int veces = 3}) async {
+  Object? last;
+  for (var i = 0; i < veces; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      last = e;
+      if (i == veces - 1 || !_esErrorRed(e)) rethrow;
+      await Future.delayed(Duration(milliseconds: 500 * (i + 1)));
+    }
+  }
+  throw last!;
+}
+
+// Ticket (recibo) del viaje, reutilizable (en vivo e historial).
+Future<void> mostrarTicket(BuildContext context, Map d) {
+  Widget linea(String a, String b, {bool negrita = false}) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(children: [
+          Expanded(child: Text(a, style: TextStyle(fontWeight: negrita ? FontWeight.bold : FontWeight.normal))),
+          Text(b, style: TextStyle(fontWeight: negrita ? FontWeight.bold : FontWeight.normal)),
+        ]),
+      );
+  final base = (d['base'] as num?)?.toDouble() ?? 0;
+  final porKm = (d['precio_km'] as num?)?.toDouble() ?? 0;
+  final km = (d['km'] as num?)?.toDouble() ?? 0;
+  final precio = (d['precio'] as num?)?.toDouble() ?? 0;
+  final pago = (d['pago'] ?? 'efectivo').toString();
+  final bruto = base + km * porKm;
+  final rLluvia = (d['recargo_lluvia'] as num?)?.toDouble() ?? 0;
+  final recargo = pago == 'transferencia' ? (precio - bruto - rLluvia).clamp(0, double.infinity).toDouble() : 0;
+  final etiqueta = pago == 'billetera' ? '💳 Billetera' : (pago == 'transferencia' ? '📲 Transferencia' : '💵 Efectivo');
+  return showDialog<void>(
+    context: context,
+    builder: (_) => AlertDialog(
+      title: const Row(children: [
+        Icon(Icons.receipt_long, color: CM.navy), SizedBox(width: 8),
+        Text('Ticket del viaje'),
+      ]),
+      content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('#${d['id']} · ${(d['driverNombre'] ?? '').toString()}', style: const TextStyle(fontWeight: FontWeight.bold)),
+        const Divider(),
+        linea('Precio base', '${base.toStringAsFixed(0)} CUP'),
+        linea('Distancia', '${km.toStringAsFixed(1)} km'),
+        linea('Precio por km', '${porKm.toStringAsFixed(0)} CUP'),
+        if (recargo > 0.5) linea('Recargo transferencia', '${recargo.toStringAsFixed(0)} CUP'),
+        if (rLluvia > 0.5) linea('🌧️ Recargo por lluvia', '${rLluvia.toStringAsFixed(0)} CUP'),
+        const Divider(),
+        linea('Total pagado', '${precio.toStringAsFixed(0)} CUP', negrita: true),
+        const SizedBox(height: 4),
+        Text('Método de pago: $etiqueta', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+        if (pago == 'billetera')
+          const Text('Descontado de tu billetera', style: TextStyle(fontSize: 12.5, color: Colors.green, fontWeight: FontWeight.w600)),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cerrar'))],
+    ),
+  );
+}
+
 void main() {
+  // TextureView en vez de SurfaceView: evita el parpadeo negro del mapa
+  // al cambiar de pantalla (buscar destino, etc.). (Solo Android.)
+  if (!kIsWeb) ml.MapLibreMap.useHybridComposition = true;
   runApp(const TaxiXpressApp());
 }
 
@@ -38,7 +130,9 @@ class TaxiXpressApp extends StatelessWidget {
       title: 'TaxiXpress',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(useMaterial3: true, colorSchemeSeed: CM.navy),
-      home: const PantallaCarga(child: Puerta()),
+      home: const PantallaCarga(
+        child: VigilanteVersion(app: 'cliente', child: Puerta()),
+      ),
     );
   }
 }
@@ -50,7 +144,7 @@ class Puerta extends StatefulWidget {
   State<Puerta> createState() => _PuertaState();
 }
 
-class _PuertaState extends State<Puerta> {
+class _PuertaState extends State<Puerta> with CodeAutoFill {
   bool cargando = true;
   bool logueado = false;
   String modo = 'entrar'; // 'entrar' | 'registrar'
@@ -62,23 +156,28 @@ class _PuertaState extends State<Puerta> {
   final claveC = TextEditingController();
   final clave2C = TextEditingController();
   final codigoC = TextEditingController();
+  int segReenvio = 0;
+  Timer? _timerReenvio;
   @override
   void initState() {
     super.initState();
     Api.cargarProvincia().then((_) => Api.cargarToken()).then((_) async {
       if (Api.token != null) {
-        try {
-          await Api.perfil(); // valida que el token siga vivo en el servidor
-          await cargarTarifas();
-          setState(() { logueado = true; cargando = false; });
-          return;
-        } catch (_) {
+        // Con token guardado se entra directo (offline-first): no esperamos a
+        // la red para mostrar la app. Solo cerramos sesión si el servidor
+        // responde que el token NO vale (401/403), no por fallos de red.
+        setState(() { logueado = true; cargando = false; });
+        final est = await Api.estadoSesion();
+        if (est == 'invalida' && mounted) {
           await Api.borrarSesion();
+          setState(() => logueado = false);
         }
+        return;
       }
-      await cargarTarifas();
       setState(() => cargando = false);
     });
+    // Las tarifas se cargan en segundo plano (no bloquean la entrada).
+    cargarTarifas();
   }
 
   void snack(String s) {
@@ -87,15 +186,69 @@ class _PuertaState extends State<Puerta> {
 
   void ir(String m) => setState(() { modo = m; paso = 0; });
 
+  void _iniciarContador() {
+    _timerReenvio?.cancel();
+    setState(() => segReenvio = 180);
+    _timerReenvio = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) { t.cancel(); return; }
+      setState(() { if (segReenvio > 0) segReenvio--; });
+      if (segReenvio <= 0) t.cancel();
+    });
+  }
+
+  Future<void> _reenviar() async {
+    if (segReenvio > 0 || enviando) return;
+    setState(() => enviando = true);
+    try {
+      listenForCode();
+      await Api.enviarOtp(telCompleto(telC.text), hash: await _hashApp());
+      snack('Código reenviado');
+      _iniciarContador();
+    } catch (e) {
+      snack('No se pudo reenviar: $e');
+    }
+    if (mounted) setState(() => enviando = false);
+  }
+
+  Widget _reenvioWidget() => Center(
+        child: segReenvio > 0
+            ? Text('Reenviar código en ${(segReenvio ~/ 60)}:${(segReenvio % 60).toString().padLeft(2, '0')}',
+                style: TextStyle(color: Colors.grey[600], fontWeight: FontWeight.w600))
+            : TextButton(
+                onPressed: enviando ? null : _reenviar,
+                child: const Text('Reenviar código',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy))),
+      );
+
+  @override
+  void dispose() {
+    _timerReenvio?.cancel();
+    try { cancel(); } catch (_) {}
+    try { unregisterListener(); } catch (_) {}
+    super.dispose();
+  }
+
+  // El SMS Retriever avisa cuando llega el código: lo rellenamos solo.
+  @override
+  void codeUpdated() {
+    if (!mounted) return;
+    setState(() { if (code != null && code!.isNotEmpty) codigoC.text = code!; });
+  }
+
+  Future<String> _hashApp() async {
+    try { return await SmsAutoFill().getAppSignature; } catch (_) { return ''; }
+  }
+
   // ENTRAR: teléfono + contraseña, sin código (ya está registrado).
   Future<void> login() async {
-    if (telC.text.trim().length < 8 || claveC.text.isEmpty) {
-      snack('Pon tu teléfono y tu contraseña');
+    if (!telValido(telC.text) || claveC.text.isEmpty) {
+      snack('Pon tu teléfono (+53 + 8 dígitos) y tu contraseña');
       return;
     }
     setState(() => enviando = true);
     try {
-      await Api.loginCliente(telefono: telC.text.trim(), clave: claveC.text);
+      await _conReintentos(() =>
+          Api.loginCliente(telefono: telCompleto(telC.text), clave: claveC.text));
       if (mounted) setState(() { logueado = true; enviando = false; });
     } catch (e) {
       if (mounted) setState(() => enviando = false);
@@ -103,10 +256,14 @@ class _PuertaState extends State<Puerta> {
     }
   }
 
-  // REGISTRO paso 1: valida, avisa si el número ya existe y pide el SMS.
+  // REGISTRO: crea la cuenta directamente (sin código SMS).
   Future<void> registrarPedirCodigo() async {
-    if (nombreC.text.trim().isEmpty || telC.text.trim().length < 8) {
-      snack('Pon tu nombre y teléfono');
+    if (!nombreValido(nombreC.text)) {
+      snack('Escribe tu nombre real: solo letras, sin números.');
+      return;
+    }
+    if (!telValido(telC.text)) {
+      snack('Pon un teléfono válido (+53 + 8 dígitos, ej. 5XXXXXXX)');
       return;
     }
     if (claveC.text.length < 6) {
@@ -119,29 +276,14 @@ class _PuertaState extends State<Puerta> {
     }
     setState(() => enviando = true);
     try {
-      final ex = await Api.clienteExiste(telC.text.trim());
+      final ex = await Api.clienteExiste(telCompleto(telC.text));
       if (ex['existe'] == true && ex['tiene_clave'] == true) {
         if (mounted) setState(() => enviando = false);
         snack('Ese número ya está registrado. Entra o recupera tu contraseña.');
         return;
       }
-      await Api.enviarOtp(telC.text.trim());
-      if (mounted) setState(() { paso = 1; enviando = false; });
-    } catch (e) {
-      if (mounted) setState(() => enviando = false);
-      snack('No se pudo enviar el código: $e');
-    }
-  }
-
-  // REGISTRO paso 2: verifica el código y crea la cuenta (una sola vez).
-  Future<void> registrar() async {
-    final codigo = codigoC.text.trim();
-    if (codigo.length < 4) { snack('Escribe el código que te llegó'); return; }
-    setState(() => enviando = true);
-    try {
-      await Api.verificarOtp(telC.text.trim(), codigo);
       await Api.registrarCliente(
-          nombre: nombreC.text.trim(), telefono: telC.text.trim(), clave: claveC.text);
+          nombre: nombreC.text.trim(), telefono: telCompleto(telC.text), clave: claveC.text);
       if (mounted) setState(() { logueado = true; enviando = false; });
     } catch (e) {
       if (mounted) setState(() => enviando = false);
@@ -151,17 +293,18 @@ class _PuertaState extends State<Puerta> {
 
   // RECUPERAR paso 1: comprueba que la cuenta exista y pide el SMS.
   Future<void> recuperarPedirCodigo() async {
-    if (telC.text.trim().length < 8) { snack('Pon tu teléfono'); return; }
+    if (!telValido(telC.text)) { snack('Pon un teléfono válido (+53 + 8 dígitos, empieza en 5)'); return; }
     setState(() => enviando = true);
     try {
-      final ex = await Api.clienteExiste(telC.text.trim());
+      final ex = await Api.clienteExiste(telCompleto(telC.text));
       if (ex['existe'] != true) {
         if (mounted) setState(() => enviando = false);
         snack('No tienes cuenta con ese teléfono. Regístrate primero.');
         return;
       }
-      await Api.enviarOtp(telC.text.trim());
-      if (mounted) setState(() { paso = 1; enviando = false; });
+      listenForCode();
+      await Api.enviarOtp(telCompleto(telC.text), hash: await _hashApp());
+      if (mounted) { setState(() { paso = 1; enviando = false; }); _iniciarContador(); }
     } catch (e) {
       if (mounted) setState(() => enviando = false);
       snack('No se pudo enviar el código: $e');
@@ -176,8 +319,8 @@ class _PuertaState extends State<Puerta> {
     if (claveC.text != clave2C.text) { snack('Las contraseñas no coinciden'); return; }
     setState(() => enviando = true);
     try {
-      await Api.verificarOtp(telC.text.trim(), codigo);
-      await Api.resetCliente(telefono: telC.text.trim(), clave: claveC.text);
+      await Api.verificarOtp(telCompleto(telC.text), codigo);
+      await Api.resetCliente(telefono: telCompleto(telC.text), clave: claveC.text);
       if (mounted) setState(() { logueado = true; enviando = false; });
     } catch (e) {
       if (mounted) setState(() => enviando = false);
@@ -187,14 +330,19 @@ class _PuertaState extends State<Puerta> {
 
   // ---- Estilos reutilizables ----
   Widget _input(TextEditingController c, String label, IconData icon,
-      {bool oculto = false, TextInputType? tipo, bool ojo = true}) {
+      {bool oculto = false, TextInputType? tipo, bool ojo = true,
+       List<String>? autofill, int? maxLen, bool soloDigitos = false}) {
     return TextField(
       controller: c,
       obscureText: oculto && !verClave,
       keyboardType: tipo,
+      autofillHints: autofill,
+      maxLength: maxLen,
+      inputFormatters: soloDigitos ? [FilteringTextInputFormatter.digitsOnly] : null,
       style: const TextStyle(fontSize: 15),
       decoration: InputDecoration(
         labelText: label,
+        counterText: maxLen != null ? '' : null,
         prefixIcon: Icon(icon, size: 20, color: CM.navy),
         filled: true,
         fillColor: const Color(0xFFF3F5F9),
@@ -333,7 +481,7 @@ class _PuertaState extends State<Puerta> {
       l.add(const SizedBox(height: 4));
       l.add(_link('¿Olvidaste tu contraseña?', () => ir('recuperar')));
       l.add(_link('¿No tienes cuenta? Regístrate', () => ir('registrar'), negrita: true));
-    } else if (modo == 'registrar' && paso == 0) {
+    } else if (modo == 'registrar') {
       l.add(_input(nombreC, 'Tu nombre', Icons.person));
       l.add(const SizedBox(height: 12));
       l.add(_input(telC, 'Teléfono +53...', Icons.phone, tipo: TextInputType.phone));
@@ -342,18 +490,9 @@ class _PuertaState extends State<Puerta> {
       l.add(const SizedBox(height: 12));
       l.add(_input(clave2C, 'Repetir contraseña', Icons.lock_outline, oculto: true, ojo: false));
       l.add(const SizedBox(height: 22));
-      l.add(_boton('ENVIAR CÓDIGO', registrarPedirCodigo));
-      l.add(const SizedBox(height: 8));
-      l.add(const Text('Te enviaremos un código por SMS. Solo hace falta una vez.',
-          style: TextStyle(color: Colors.grey, fontSize: 12), textAlign: TextAlign.center));
+      l.add(_boton('CREAR CUENTA', registrarPedirCodigo));
       l.add(const SizedBox(height: 4));
       l.add(_link('¿Ya tienes cuenta? Entra', () => ir('entrar')));
-    } else if (modo == 'registrar' && paso == 1) {
-      l.add(_input(codigoC, 'Código de 6 dígitos', Icons.sms, tipo: TextInputType.number));
-      l.add(const SizedBox(height: 22));
-      l.add(_boton('VERIFICAR Y CREAR CUENTA', registrar));
-      l.add(const SizedBox(height: 4));
-      l.add(_link('Cambiar número', () => setState(() => paso = 0)));
     } else if (modo == 'recuperar' && paso == 0) {
       l.add(_input(telC, 'Teléfono +53...', Icons.phone, tipo: TextInputType.phone));
       l.add(const SizedBox(height: 22));
@@ -361,7 +500,12 @@ class _PuertaState extends State<Puerta> {
       l.add(const SizedBox(height: 4));
       l.add(_link('Volver a Entrar', () => ir('entrar')));
     } else {
-      l.add(_input(codigoC, 'Código de 6 dígitos', Icons.sms, tipo: TextInputType.number));
+      l.add(_input(codigoC, 'Código de 6 dígitos', Icons.sms, tipo: TextInputType.number,
+          autofill: const [AutofillHints.oneTimeCode], maxLen: 6, soloDigitos: true));
+      l.add(const Padding(
+          padding: EdgeInsets.only(top: 6),
+              child: Text('Esperando para autocompletar el código',
+              style: TextStyle(color: Colors.grey, fontSize: 12.5), textAlign: TextAlign.center)));
       l.add(const SizedBox(height: 12));
       l.add(_input(claveC, 'Nueva contraseña (mínimo 6)', Icons.lock, oculto: true));
       l.add(const SizedBox(height: 12));
@@ -369,6 +513,7 @@ class _PuertaState extends State<Puerta> {
       l.add(const SizedBox(height: 22));
       l.add(_boton('CAMBIAR CONTRASEÑA', recuperar));
       l.add(const SizedBox(height: 4));
+      l.add(_reenvioWidget());
       l.add(_link('Cambiar número', () => setState(() => paso = 0)));
     }
     return l;
@@ -411,9 +556,12 @@ class TripStore extends ChangeNotifier {
   double min = 0;
   double base = 100;
   double precioKm = 250;
+  double recargoLluvia = 0;  // recargo fijo cuando está lloviendo
+  bool lluvia = false;       // ¿está lloviendo ahora?
   List<Map<String, dynamic>> tipos = []; // tipos de vehículo (moto, triciclo, auto, confort)
   String tipoSel = 'auto';
-  String pago = 'efectivo'; // efectivo | transferencia
+  String pago = 'efectivo'; // efectivo | transferencia | billetera
+  double saldo = 0;         // saldo de la billetera del cliente
   int pasajeros = 1;        // 1..4
   bool mascotas = false;
   bool equipaje = false;
@@ -422,9 +570,11 @@ class TripStore extends ChangeNotifier {
   String choferId = '';
   int tripId = 0;
   Map<String, dynamic>? oferta;
+  List<Map<String, dynamic>> ofertas = [];
   LatLng? posTaxi; // posición en vivo del chofer
   LatLng? posTaxiPrev; // posición anterior (para interpolar el movimiento)
   int posTaxiMs = 0; // instante en que llegó la última posición
+  List<LatLng> rutaTaxi = []; // ruta taxi → yo (mientras viene a recogerme)
   String origenTxt = 'Detectando ubicación...';
   String destinoTxt = '';
   String mensaje = 'Toca "Origen" y luego toca el mapa. Después "Destino" y toca el mapa.';
@@ -449,7 +599,7 @@ class TripStore extends ChangeNotifier {
   // Pago en transferencia: se suma un 10% de recargo.
   double get _recargoTransferencia => pago == 'transferencia' ? 1.10 : 1.0;
 
-  double precioFinalDe(String id) => precioDe(id) * _recargoTransferencia;
+  double precioFinalDe(String id) => precioDe(id) * _recargoTransferencia + recargoLluvia;
 
   double get total => precioFinalDe(tipoSel);
 
@@ -463,12 +613,22 @@ Future<void> cargarTarifas() async {
     final t = await Api.tarifas();
     store.base = (t['base'] as num).toDouble();
     store.precioKm = (t['precioKm'] as num).toDouble();
+    store.lluvia = t['lluvia'] == true;
+    store.recargoLluvia = store.lluvia ? ((t['recargoLluvia'] as num?)?.toDouble() ?? 0) : 0;
     if (t['tipos'] is List) {
       store.tipos = (t['tipos'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
       if (store.tiposActivos.isNotEmpty && store.tipoPorId(store.tipoSel) == null) {
         store.tipoSel = store.tiposActivos.first['id'].toString();
       }
     }
+    store.update();
+  } catch (_) {}
+}
+
+Future<void> cargarSaldo() async {
+  try {
+    final b = await Api.billetera();
+    store.saldo = (b['saldo'] as num?)?.toDouble() ?? 0;
     store.update();
   } catch (_) {}
 }
@@ -493,11 +653,16 @@ class _HomeState extends State<Home> {
   Timer? timerDrivers;
   Timer? timerMiPos; // (ya no se usa; la posición llega por el flujo)
   StreamSubscription<(LatLng, double, double)>? _subPos;
+  StreamSubscription<double>? _subRumbo;
   bool _origenManual = false; // true si el usuario fijó el origen a mano
   LatLng? _ultimoGeo; // última posición usada para geocodificar la dirección
   LatLng? _miUbicacion; // mi posición real (para la flecha azul)
-  double _rumbo = -1; // rumbo (brújula) para la flecha de mi ubicación
+  double _rumbo = -1; // rumbo dibujado (interpolado, suave)
+  double _rumboObjetivo = -1; // rumbo recibido del sensor (destino)
+  bool _rumboListo = false;
   List<Map<String, dynamic>> choferesCercanos = [];
+  final List<ml.Symbol> _simbolosChoferes = []; // símbolos de choferes cercanos
+  ml.Symbol? _pinDestino; // alfiler del destino
   // --- Interpolación del taxi (para que se mueva suave, sin brincos) ---
   ml.Symbol? _taxiSymbol; // ícono del taxi (se mueve, no se redibuja)
   Timer? timerTaxi; // anima el deslizamiento del taxi
@@ -506,6 +671,10 @@ class _HomeState extends State<Home> {
   double _taxiT = 1; // 0..1 avance del tramo
   int _taxiIni = 0; // ms en que arrancó el tramo
   int _taxiDur = 1200; // duración del deslizamiento (ms)
+  LatLng? _taxiRender; // posición dibujada del taxi (animada, para recortar la línea)
+  int _trimIdx = -1; // índice ya recortado en la ruta dibujada
+  int _ultimoPodar = 0; // throttle del recorte
+  bool _podando = false; // evita redibujados solapados
   // --- Interpolación de MI ubicación (punto azul) ---
   ml.Symbol? _yoSymbol; // ícono de mi ubicación (se mueve, no se redibuja)
   LatLng? _yoDesde;
@@ -513,20 +682,50 @@ class _HomeState extends State<Home> {
   double _yoT = 1;
   int _yoIni = 0;
   int _yoDur = 900;
+  double _dpr = 1; // pixel-ratio del dispositivo (para escalar íconos en web)
+  final ScrollController _scrollPanel = ScrollController(); // panel inferior
+  int _ofertasPrev = 0; // para auto-bajar el panel cuando llega una oferta
 
   @override
   void initState() {
     super.initState();
-    store.addListener(() { setState(() {}); _redibujarSiCambio(); });
+    store.addListener(() {
+      setState(() {});
+      _redibujarSiCambio();
+      // Si llegó una nueva oferta, baja el panel solo para que la veas sin deslizar.
+      if (store.ofertas.length > _ofertasPrev) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_scrollPanel.hasClients) {
+            _scrollPanel.animateTo(_scrollPanel.position.maxScrollExtent,
+                duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
+          }
+        });
+      }
+      _ofertasPrev = store.ofertas.length;
+    });
     _cargarDrivers();
     _disclosureUbicacion();
     cargarTarifas();
+    cargarSaldo();
     timerDrivers = Timer.periodic(const Duration(seconds: 5), (_) => _cargarDrivers());
     // Ubicación en vivo: el GPS empuja cada lectura (sin preguntar cada 3 s).
     _subPos = Gps.flujo.listen(_onPosicion);
+    // Rumbo en tiempo real (brújula + giroscopio) → la flecha gira fluido.
+    _subRumbo = Gps.rumbo.listen((h) { if (h >= 0) _rumboObjetivo = h; });
     // Anima el taxi y mi punto suavemente (interpolación).
     timerTaxi = Timer.periodic(const Duration(milliseconds: 50), (_) { _animarTaxi(); _animarYo(); });
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dpr = MediaQuery.of(context).devicePixelRatio;
+  }
+
+  /// Tamaño de ícono. En Android el plugin ya escala por densidad; en web
+  /// (MapLibre GL JS) usa pixelRatio 1, así que dividimos por el DPR del
+  /// navegador para que los marcadores se vean igual que en la app.
+  double _iz(double base) => kIsWeb ? base / (_dpr <= 0 ? 1 : _dpr) : base;
 
   /// Redibuja el mapa solo si cambió algo "estático" (ruta, destino, paradas,
   /// origen, choferes cercanos). Así el punto y el taxi no parpadean al moverse.
@@ -562,8 +761,8 @@ class _HomeState extends State<Home> {
           prev.longitude * 0.35 + nueva.longitude * 0.65);
     }
     _miUbicacion = objetivo;
-    // Rumbo suavizado (la flecha gira liso, sin brincos).
-    _rumbo = _suavizarAngulo(_rumbo, rumbo);
+    // Rumbo objetivo (el dibujado se interpola en _animarYo).
+    if (rumbo >= 0) _rumboObjetivo = rumbo;
     _yoDesde = prev ?? objetivo;
     _yoHasta = objetivo;
     _yoIni = DateTime.now().millisecondsSinceEpoch;
@@ -572,10 +771,56 @@ class _HomeState extends State<Home> {
     _yoT = 0;
   }
 
+  // Gira el rumbo dibujado hacia el objetivo, por el camino más corto, suave.
+  void _interpolarRumbo() {
+    if (!_rumboListo) { _rumbo = _rumboObjetivo; _rumboListo = true; return; }
+    var diff = ((_rumboObjetivo - _rumbo + 540.0) % 360.0) - 180.0;
+    _rumbo = (_rumbo + diff * 0.22 + 360.0) % 360.0;
+    if (diff.abs() < 0.3) _rumbo = _rumboObjetivo;
+  }
+
+  /// Rumbo actual de la cámara (0 = norte arriba). Sirve para que la flecha
+  /// siga apuntando a la dirección real aunque el mapa esté rotado.
+  double _bearingMapa() => (_mlCtrlVivo ?? _mlCtrl)?.cameraPosition?.bearing ?? 0.0;
+
+  /// Ángulo del icono para apuntar a [rumbo] (compass) aunque el mapa rote.
+  /// Los símbolos se alinean al viewport, así que se resta el bearing.
+  double _rotParaMapa(double rumbo) {
+    if (rumbo < 0) return 0;
+    return ((rumbo - _bearingMapa()) % 360 + 360) % 360;
+  }
+
+  // Centra el mapa en mi posición para seguir mi caminata.
+  // Solo sigue si el usuario no ha movido el mapa por su cuenta.
+  bool _seguir = true; // ¿seguir mi ubicación?
+  bool _yaCentre = false; // ya centramos al menos una vez
+
+  void _seguirUbicacion(LatLng p) {
+    if (!_seguir || ajustandoOrigen) return;
+    final c = _mlCtrlVivo ?? _mlCtrl;
+    if (c == null) return;
+    try {
+      c.moveCamera(ml.CameraUpdate.newLatLng(ml.LatLng(p.latitude, p.longitude)));
+      _yaCentre = true;
+    } catch (_) {}
+  }
+
+  // Si el centro del mapa se aleja de mi posición, el usuario lo movió:
+  // dejamos de seguir hasta que toque el botón "centrar".
+  void _onCamaraMove(ml.CameraPosition pos) {
+    if (!_seguir || !_yaCentre) return;
+    final u = _miUbicacion;
+    if (u == null) return;
+    if (_haversine(u, LatLng(pos.target.latitude, pos.target.longitude)) > 0.05) {
+      setState(() => _seguir = false);
+    }
+  }
+
   /// Desliza mi punto azul entre la posición anterior y la nueva.
   void _animarYo() {
     final c = _mlCtrlVivo ?? _mlCtrl;
     if (c == null || _yoSymbol == null || _yoDesde == null || _yoHasta == null) return;
+    _interpolarRumbo();
     final ahora = DateTime.now().millisecondsSinceEpoch;
     _yoT = ((ahora - _yoIni) / _yoDur).clamp(0.0, 1.0);
     final a = _yoDesde!, b = _yoHasta!;
@@ -584,7 +829,7 @@ class _HomeState extends State<Home> {
     try {
       c.updateSymbol(_yoSymbol!, ml.SymbolOptions(
           geometry: ml.LatLng(lat, lng),
-          iconRotate: _rumbo >= 0 ? _rumbo : 0));
+          iconRotate: _rotParaMapa(_rumbo)));
     } catch (_) {}
   }
 
@@ -599,6 +844,10 @@ class _HomeState extends State<Home> {
     // A más distancia, más tiempo de deslizamiento (entre 0.8 y 3 s).
     _taxiDur = (800 + d * 300).clamp(800, 3000).toInt();
     _taxiT = 0;
+    // Si el taxi viene a recogerme y aún no hay ruta azul, la traza ahora.
+    if (store.estado == 'confirmado' && store.rutaTaxi.isEmpty) {
+      trazarTaxiOrigen();
+    }
   }
 
   /// Desliza el ícono del taxi entre la posición anterior y la nueva.
@@ -610,25 +859,74 @@ class _HomeState extends State<Home> {
     final a = _taxiDesde!, b = _taxiHasta!;
     final lat = a.latitude + (b.latitude - a.latitude) * _taxiT;
     final lng = a.longitude + (b.longitude - a.longitude) * _taxiT;
-    // Rumbo del tramo (para girar el ícono en el sentido de la marcha).
-    final br = (atan2(b.longitude - a.longitude, b.latitude - a.latitude) * 180 / pi + 360) % 360;
+    _taxiRender = LatLng(lat, lng);
+    // Ícono del taxi igual que en la web: se ve de lado, NO rota.
     try {
       c.updateSymbol(_taxiSymbol!, ml.SymbolOptions(
           geometry: ml.LatLng(lat, lng),
-          iconRotate: (b.latitude != a.latitude || b.longitude != a.longitude) ? br : 0));
+          iconRotate: 0));
     } catch (_) {}
+    // Recorta la línea amarilla detrás del taxi (no deja rastro de lo andado).
+    _podarLinea();
+  }
+
+  // Ruta vigente a dibujar: taxi→origen (viniendo) o taxi→destino (en viaje).
+  List<LatLng> _rutaActual() {
+    final viniendo = (store.estado == 'confirmado' || store.estado == 'ofrecido');
+    return viniendo ? store.rutaTaxi : store.ruta;
+  }
+
+  // Índice del punto de la ruta más cercano a una posición dada.
+  int _idxMasCerca(List<LatLng> ruta, LatLng p) {
+    var mejor = 0;
+    var mejorD = double.infinity;
+    for (var i = 0; i < ruta.length; i++) {
+      final d = _haversine(ruta[i], p);
+      if (d < mejorD) { mejorD = d; mejor = i; }
+    }
+    return mejor;
+  }
+
+  // Poda la línea ya dibujada desde la posición actual del taxi hacia adelante.
+  void _podarLinea() {
+    if (_podando || _mlCtrlVivo == null || _taxiRender == null) return;
+    final ruta = _rutaActual();
+    if (ruta.length < 2) return;
+    final idx = _idxMasCerca(ruta, _taxiRender!);
+    if (idx == _trimIdx) return;
+    final ahora = DateTime.now().millisecondsSinceEpoch;
+    if (ahora - _ultimoPodar < 250) return;
+    _trimIdx = idx;
+    _ultimoPodar = ahora;
+    _podando = true;
+    _redibujarVivo().whenComplete(() { _podando = false; });
   }
 
   /// Recibe una posición nueva del GPS (llega sola, en tiempo real).
+  LatLng? _posFiltrada; // posición "estable" (media móvil, quita el ruido)
+
   void _onPosicion((LatLng, double, double) dato) {
     if (!mounted) return;
     final (p, h, acc) = dato;
-    // Descarta lecturas malas (GPS impreciso, ej. al perder señal o al mover
-    // bruscamente el teléfono). Precisión > 40 m = basura.
+    // Descarta lecturas muy imprecisas (GPS perdido).
     if (acc > 40) return;
-    // Descarta "saltos" imposibles (> 120 m de golpe): ruido del GPS.
-    if (_miUbicacion != null && _haversine(_miUbicacion!, p) > 0.12) return;
-    _setMiUbicacion(p, h);
+    // Descarta "saltos" imposibles (>150 m de golpe): ruido grave.
+    if (_miUbicacion != null && _haversine(_miUbicacion!, p) > 0.15) return;
+    // ---- Filtro de media móvil (tipo Kalman suave) ----
+    // El ruido de pocos metros casi no mueve tu punto, pero caminar de verdad
+    // (desplazamiento sostenido) sí lo arrastra. Evita que "se mueva sola".
+    if (_posFiltrada == null) {
+      _posFiltrada = p;
+    } else {
+      final dist = _haversine(_posFiltrada!, p) * 1000; // metros
+      final factor = (0.12 + dist * 0.08).clamp(0.12, 0.9);
+      _posFiltrada = LatLng(
+          _posFiltrada!.latitude + (p.latitude - _posFiltrada!.latitude) * factor,
+          _posFiltrada!.longitude + (p.longitude - _posFiltrada!.longitude) * factor);
+    }
+    _setMiUbicacion(_posFiltrada!, h);
+    // El mapa sigue mi caminata: siempre centrado en mi ubicación.
+    _seguirUbicacion(_miUbicacion!);
     // El origen sigue tu GPS solo si no lo fijaste a mano.
     if (!_origenManual) {
       final prev = store.origen;
@@ -645,25 +943,47 @@ class _HomeState extends State<Home> {
     setState(() {});
   }
 
-  // Aviso de uso de ubicación (una sola vez, antes del permiso del sistema).
+  // Aviso destacado sobre el uso de la ubicación (obligatorio ANTES de pedir el permiso).
   Future<void> _disclosureUbicacion() async {
     bool visto = false;
     try {
       final prefs = await SharedPreferences.getInstance();
       visto = prefs.getBool('disclosure_ubicacion') == true;
-      await prefs.setBool('disclosure_ubicacion', true);
     } catch (_) {}
-    if (!mounted) { return; }
+    if (!mounted) return;
     if (!visto) {
-      await showDialog(context: context, builder: (_) => AlertDialog(
-        title: const Text('Uso de tu ubicación'),
-        content: const Text('TaxiXpress usa tu ubicación para mostrarte en el mapa, calcular tu viaje y encontrar choferes cerca. Puedes desactivar el permiso cuando quieras en los ajustes del teléfono.'),
-        actions: [
-          TextButton(
-            onPressed: () => Sistema.abrirUrl('https://taxixpress.solution-webs.com/privacidad.html'),
-            child: const Text('Política de privacidad')),
-          ElevatedButton(onPressed: () => Navigator.pop(context), child: const Text('Entendido')),
-        ]));
+      await showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: const Text('Aviso: uso de tu ubicación',
+              style: TextStyle(fontWeight: FontWeight.bold)),
+          content: const SingleChildScrollView(
+            child: Text(
+              'TaxiXpress recopila y usa tu ubicación precisa para:\n\n'
+              '• Mostrarte en el mapa y establecer tu punto de partida.\n'
+              '• Calcular la ruta y el precio de tu viaje.\n'
+              '• Encontrar los choferes disponibles cerca de ti.\n\n'
+              'Estos datos son necesarios para que la app funcione. Si no aceptas, '
+              'no podrás usar la app. Puedes revocar el permiso cuando quieras en los '
+              'Ajustes del teléfono.',
+              style: TextStyle(height: 1.4),
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Sistema.abrirUrl('https://taxixpress.solution-webs.com/privacidad.html'),
+                child: const Text('Política de privacidad')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Acepto', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+      try { (await SharedPreferences.getInstance()).setBool('disclosure_ubicacion', true); } catch (_) {}
     }
     _origenAutomatico();
   }
@@ -675,6 +995,8 @@ class _HomeState extends State<Home> {
     timerMiPos?.cancel();
     timerTaxi?.cancel();
     _subPos?.cancel();
+    _subRumbo?.cancel();
+    _scrollPanel.dispose();
     super.dispose();
   }
 
@@ -760,6 +1082,32 @@ class _HomeState extends State<Home> {
     }
   }
 
+  // Traza la ruta del taxi hasta ti (mientras viene a recogerte).
+  Future<void> trazarTaxiOrigen() async {
+    final t = store.posTaxi;
+    final o = store.origen;
+    if (t == null || o == null) return;
+    // Si ya la trazamos para este mismo taxi/origen, no repetir.
+    try {
+      final coords = '${t.longitude},${t.latitude};${o.longitude},${o.latitude}';
+      final url = Uri.parse(
+          'https://router.project-osrm.org/route/v1/driving/$coords?overview=full&geometries=geojson');
+      final resp = await http.get(url).timeout(const Duration(seconds: 12));
+      final j = json.decode(resp.body);
+      if (j['code'] == 'Ok' && (j['routes'] as List).isNotEmpty) {
+        final c2 = (j['routes'][0]['geometry']['coordinates'] as List);
+        store.rutaTaxi = c2.map<LatLng>((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble())).toList();
+      } else {
+        store.rutaTaxi = [t, o];
+      }
+    } catch (_) {
+      store.rutaTaxi = [t, o];
+    }
+    store.update();
+    _redibujarVivo();
+    _encuadrarVivo();
+  }
+
   Future<void> usarGPS() async {
     try {
       snack('Buscando GPS...');
@@ -767,8 +1115,7 @@ class _HomeState extends State<Home> {
       _origenManual = false; // vuelve a seguir tu GPS en vivo
       store.origen = p;
       _miUbicacion = p;
-      _moverMapa(p, 15);
-      store.origenTxt = await Lugares.nombreDe(p);
+      _moverMapa(p, 15);      store.origenTxt = await Lugares.nombreDe(p);
       store.mensaje = 'Origen = tu GPS. Ahora marca destino.';
       store.update();
       if (store.destino != null) trazarRuta();
@@ -781,7 +1128,11 @@ class _HomeState extends State<Home> {
   Future<void> centrarMiUbicacion() async {
     try {
       final p = await Gps.posicion();
-      _moverMapa(p, 16);
+      _seguir = true;
+      _miUbicacion = p;
+      _yaCentre = true;
+      (_mlCtrlVivo ?? _mlCtrl)?.moveCamera(
+          ml.CameraUpdate.newLatLngZoom(ml.LatLng(p.latitude, p.longitude), 16));
     } catch (_) {
       snack('No se pudo obtener tu ubicación.');
     }
@@ -789,12 +1140,19 @@ class _HomeState extends State<Home> {
 
   // ---- Ajustar el punto de origen en el mapa (alfiler fijo al centro) ----
   void abrirAjusteOrigen() {
-    setState(() => ajustandoOrigen = true);
+    setState(() { ajustandoOrigen = true; _seguir = false; });
+    // Centra el mismo mapa en el origen actual.
+    final o = store.origen;
+    if (o != null) {
+      Future.delayed(const Duration(milliseconds: 300), () {
+        _mlCtrl?.animateCamera(ml.CameraUpdate.newLatLngZoom(ml.LatLng(o.latitude, o.longitude), 17));
+      });
+    }
   }
 
   Future<void> confirmarOrigenAjustado() async {
     LatLng centro = store.origen ?? Api.provincia.centro;
-    final t = _mlCtrlAjuste?.cameraPosition?.target;
+    final t = (_mlCtrl ?? _mlCtrlAjuste)?.cameraPosition?.target;
     if (t != null) centro = LatLng(t.latitude, t.longitude);
     _origenManual = true; // el usuario fijó el origen a mano
     store.origen = centro;
@@ -854,6 +1212,24 @@ class _HomeState extends State<Home> {
 
   void snack(String s) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
+  // Aviso con estilo (en vez de la barra negra cruda de los errores).
+  void _aviso(String msg, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Row(children: [
+        Icon(error ? Icons.wifi_off_rounded : Icons.info_outline, color: Colors.white, size: 20),
+        const SizedBox(width: 10),
+        Expanded(child: Text(msg, style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white))),
+      ]),
+      backgroundColor: error ? const Color(0xFFB3261E) : CM.navy,
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      margin: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+      duration: const Duration(seconds: 3),
+    ));
+  }
+
   void solicitarChofer() async {
     if (store.origen == null || store.destino == null || store.km == 0) {
       snack('Marca origen y destino primero');
@@ -894,7 +1270,7 @@ class _HomeState extends State<Home> {
       Api.verViaje(tripId);
       // Chequeo cada 8 seg por si el socket falla en la red
       timerChequeo?.cancel();
-      timerChequeo = Timer.periodic(const Duration(seconds: 8), (_) async {
+      timerChequeo = Timer.periodic(const Duration(seconds: 5), (_) async {
         if (store.tripId == 0) return;
         if (store.estado == 'terminado' || store.estado == 'idle') {
           timerChequeo?.cancel();
@@ -911,6 +1287,11 @@ class _HomeState extends State<Home> {
               store.update();
             }
           }
+          // Mientras busca: refrescar la lista de ofertas de choferes.
+          if (store.estado == 'buscando') {
+            final ofs = await Api.ofertas(store.tripId);
+            if (ofs.length != store.ofertas.length) { store.ofertas = ofs; store.update(); }
+          }
         } catch (_) {}
       });
       Future.delayed(const Duration(seconds: 30), () {
@@ -921,9 +1302,9 @@ class _HomeState extends State<Home> {
       });
     } catch (e) {
       store.estado = 'idle';
-      store.mensaje = 'Error enviando: $e';
+      store.mensaje = 'No se pudo enviar el viaje. Inténtalo de nuevo.';
       store.update();
-      snack('Error: $e');
+      _aviso('No se pudo enviar la solicitud. Revisa tu conexión e inténtalo.', error: true);
     }
   }
 
@@ -940,12 +1321,20 @@ class _HomeState extends State<Home> {
       store.mensaje = '🚗 ${d['driverNombre']} quiere llevarte.';
       store.update();
     } else if (status == 'confirmado' || status == 'llegado' || status == 'encurso') {
-      if (store.estado == status) return;
+      final cambio = store.estado != status;
       store.estado = status;
       if (status == 'confirmado') store.mensaje = '✅ Chofer en camino. ¡Míralo en el mapa!';
       if (status == 'llegado') store.mensaje = '📍 Tu chofer llegó. ¡Sube al vehículo!';
       if (status == 'encurso') store.mensaje = '🚕 Viaje en curso hacia tu destino.';
       store.update();
+      // Al confirmar, traza la ruta del taxi hasta ti (línea azul).
+      if (status == 'confirmado' && cambio && store.posTaxi != null) {
+        trazarTaxiOrigen();
+      }
+      // Al llegar/arrancar, traza tu ruta al destino.
+      if ((status == 'llegado' || status == 'encurso') && cambio) {
+        if (store.ruta.isEmpty) trazarRuta();
+      }
       // Forzar actualización de posición para ver el taxi
       _consultarPosicionActiva();
     } else if (status == 'terminado') {
@@ -954,15 +1343,29 @@ class _HomeState extends State<Home> {
       store.estado = 'terminado';
       store.mensaje = 'Viaje terminado. ¡Valora a tu chofer!';
       store.update();
-      mostrarValoracion();
+      _finViaje(d);
     }
   }
 
+  Future<void> _finViaje(Map d) async {
+    await _mostrarTicket(d);
+    if (mounted) mostrarValoracion();
+  }
+
+  // Ticket (recibo) del viaje (usa la función global compartida).
+  Future<void> _mostrarTicket(Map d) => mostrarTicket(context, d);
+
   // Función para consultar el estado del viaje (incluye posición si el chofer se mueve)
   // Esto ya se llama en el timer, pero añadimos un refresco de datos de chofer si es necesario
-  void _consultarPosicionActiva() async {
-    // No necesitamos llamar API explícitamente aquí porque el timer ya lo hace cada 8 seg.
-    // Solo nos aseguramos de que si llega por socket, se refresque.
+  Future<void> _consultarPosicionActiva() async {
+    if (store.tripId == 0) return;
+    try {
+      final d = await Api.estadoViaje(store.tripId);
+      if (d['driverLat'] != null && d['driverLng'] != null) {
+        _setPosTaxi(LatLng((d['driverLat'] as num).toDouble(), (d['driverLng'] as num).toDouble()));
+        store.update();
+      }
+    } catch (_) {}
   }
 
   // Llega oferta de un chofer: muestra tarjeta con fotos para que el cliente decida
@@ -1047,27 +1450,83 @@ class _HomeState extends State<Home> {
   Future<void> mostrarValoracion() async {
     int estrellas = 5;
     final comC = TextEditingController();
+    // Comentarios rápidos sugeridos
+    const rapidos = [
+      'Excelente servicio', 'Buen ambiente', 'Música agradable',
+      'Chofer amable', 'Conducción segura', 'Vehículo limpio', 'Puntual',
+    ];
+    final elegidos = <String>{};
     final ok = await showDialog<bool>(
         context: context,
-        builder: (_) => StatefulBuilder(builder: (_, setD) => AlertDialog(
-              title: Text('Valora a ${store.choferNombre}'),
-              content: Column(mainAxisSize: MainAxisSize.min, children: [
-                Row(mainAxisAlignment: MainAxisAlignment.center,
-                  children: List.generate(5, (i) => IconButton(
-                    icon: Icon(i < estrellas ? Icons.star : Icons.star_border,
-                        color: CM.gold, size: 36),
-                    onPressed: () => setD(() => estrellas = i + 1),
-                  ))),
-                TextField(controller: comC, decoration: const InputDecoration(labelText: 'Comentario (opcional)')),
-              ]),
-              actions: [
-                TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Omitir')),
-                ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Enviar')),
-              ],
+        barrierDismissible: false,
+        builder: (_) => StatefulBuilder(builder: (_, setD) => Dialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Container(width: 64, height: 64,
+                    decoration: const BoxDecoration(color: CM.gold, shape: BoxShape.circle),
+                    child: const Icon(Icons.local_taxi, color: CM.navy, size: 34)),
+                  const SizedBox(height: 12),
+                  const Text('¡Su viaje ha sido completado!',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 19, color: CM.navy)),
+                  const SizedBox(height: 4),
+                  Text('¿Cómo estuvo tu viaje con ${store.choferNombre}?',
+                      textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 13.5)),
+                  const SizedBox(height: 14),
+                  // Estrellas grandes
+                  Row(mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(5, (i) => GestureDetector(
+                      onTap: () => setD(() => estrellas = i + 1),
+                      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: Icon(i < estrellas ? Icons.star : Icons.star_border,
+                            color: CM.gold, size: 40)),
+                    ))),
+                  const SizedBox(height: 6),
+                  Text(estrellas == 5 ? 'Excelente' : estrellas == 4 ? 'Muy bueno'
+                      : estrellas == 3 ? 'Bueno' : estrellas == 2 ? 'Regular' : 'Malo',
+                      style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+                  const SizedBox(height: 16),
+                  // Comentarios rápidos
+                  Align(alignment: Alignment.centerLeft,
+                    child: Text('Comentarios', style: TextStyle(color: Colors.grey[700], fontSize: 13, fontWeight: FontWeight.w600))),
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 8, children: rapidos.map((r) {
+                    final sel = elegidos.contains(r);
+                    return FilterChip(
+                      label: Text(r, style: TextStyle(fontSize: 12.5, color: sel ? Colors.white : CM.navy)),
+                      selected: sel,
+                      selectedColor: CM.navy,
+                      backgroundColor: const Color(0xFFF1F5F9),
+                      checkmarkColor: CM.gold,
+                      onSelected: (v) => setD(() { if (v) elegidos.add(r); else elegidos.remove(r); }),
+                    );
+                  }).toList()),
+                  const SizedBox(height: 12),
+                  TextField(controller: comC, maxLines: 2,
+                      decoration: InputDecoration(
+                        hintText: 'Escribe un comentario (opcional)',
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)))),
+                  const SizedBox(height: 16),
+                  SizedBox(width: double.infinity, child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white,
+                        padding: const EdgeInsets.all(14),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                    onPressed: () => Navigator.pop(context, true),
+                    child: const Text('ENVIAR VALORACIÓN', style: TextStyle(fontWeight: FontWeight.bold)))),
+                  TextButton(onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Cancelar', style: TextStyle(color: Colors.grey))),
+                ])),
+              ),
             )));
     if (ok == true && store.tripId != 0) {
+      // Une los comentarios rápidos elegidos + el texto libre.
+      final partes = <String>[...elegidos];
+      final libre = comC.text.trim();
+      if (libre.isNotEmpty) partes.add(libre);
       try {
-        await Api.valorar(store.tripId, estrellas, comC.text.trim());
+        await Api.valorar(store.tripId, estrellas, partes.join(', '));
         snack('¡Gracias por tu valoración!');
       } catch (e) {
         snack('Error valorando: $e');
@@ -1088,9 +1547,6 @@ class _HomeState extends State<Home> {
         foregroundColor: Colors.white,
         actions: [
           IconButton(
-              onPressed: () => setState(() => tab = 2),
-              icon: const Icon(Icons.person), tooltip: 'Mi perfil'),
-          IconButton(
               onPressed: () async {
                 await Api.borrarSesion();
                 if (!context.mounted) return;
@@ -1105,6 +1561,8 @@ class _HomeState extends State<Home> {
         children: [
           _vistaCliente(),
           const HistorialViajes(),
+          const ReservarViaje(),
+          const BilleteraCliente(),
           const PerfilCliente(),
         ],
       ),
@@ -1115,6 +1573,8 @@ class _HomeState extends State<Home> {
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Inicio'),
           NavigationDestination(icon: Icon(Icons.receipt_long_outlined), selectedIcon: Icon(Icons.receipt_long), label: 'Viajes'),
+          NavigationDestination(icon: Icon(Icons.event_available_outlined), selectedIcon: Icon(Icons.event_available), label: 'Reservar'),
+          NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), selectedIcon: Icon(Icons.account_balance_wallet), label: 'Billetera'),
           NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'Perfil'),
         ],
       ),
@@ -1133,8 +1593,10 @@ class _HomeState extends State<Home> {
       minMaxZoomPreference: const ml.MinMaxZoomPreference(3, 20),
       logoEnabled: false,
       attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
-      onMapCreated: (c) => _mlCtrl = c,
+      trackCameraPosition: true,
+      onMapCreated: (c) { _mlCtrl = c; _resetSimbolos(); },
       onStyleLoadedCallback: _estiloListo,
+      onCameraMove: _onCamaraMove,
       onMapClick: (point, latlng) => onMapTap(LatLng(latlng.latitude, latlng.longitude)),
     );
   }
@@ -1151,16 +1613,51 @@ class _HomeState extends State<Home> {
       final data = await rootBundle.load('assets/yo_azul.png');
       await c.addImage('yo_azul', data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
     } catch (_) {}
+    try {
+      final data = await rootBundle.load('assets/pin_destino.png');
+      await c.addImage('pin_destino', data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    } catch (_) {}
+    try {
+      final data = await rootBundle.load('assets/taxi_icon.png');
+      await c.addImage('taxi_icon', data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    } catch (_) {}
   }
 
   Future<void> _estiloListo() async {
+    // Desactiva la detección de colisiones: la flecha azul y los choferes
+    // SIEMPRE se ven, sin importar el zoom.
+    try {
+      await _mlCtrl?.symbolManager?.setIconAllowOverlap(true);
+      await _mlCtrl?.symbolManager?.setTextAllowOverlap(true);
+    } catch (_) {}
     await _cargarImagenes(_mlCtrl);
     await _redibujarMapa();
+  }
+
+  // Al crear un mapa nuevo, los símbolos del anterior ya no existen:
+  // limpiamos las referencias para que se vuelvan a crear.
+  void _resetSimbolos() {
+    _yoSymbol = null;
+    _taxiSymbol = null;
+    _simbolosChoferes.clear();
+    _pinDestino = null;
+    _taxiRender = null;
+    _trimIdx = -1;
   }
 
   Future<void> _redibujarMapa() async {
     final c = _mlCtrl;
     if (c == null) return;
+    // Borra el alfiler anterior (se recrea si hay destino).
+    if (_pinDestino != null) {
+      try { await c.removeSymbol(_pinDestino!); } catch (_) {}
+      _pinDestino = null;
+    }
+    // Borra los símbolos de choferes anteriores (evita que se multipliquen).
+    for (final s in _simbolosChoferes) {
+      try { await c.removeSymbol(s); } catch (_) {}
+    }
+    _simbolosChoferes.clear();
     try {
       await c.clearLines();
       await c.clearCircles();
@@ -1170,16 +1667,17 @@ class _HomeState extends State<Home> {
       if (store.ruta.length >= 2) {
         await c.addLine(ml.LineOptions(
             geometry: store.ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
-            lineColor: '#1565C0', lineWidth: 4));
+            lineColor: '#FFC107', lineWidth: 4));
       }
       // Mi ubicación: se crea una sola vez y luego se mueve interpolada.
-      if (_miUbicacion != null && _yoSymbol == null) {
+      final miPos = _miUbicacion ?? store.origen;
+      if (miPos != null && _yoSymbol == null) {
         try {
           _yoSymbol = await c.addSymbol(ml.SymbolOptions(
-              geometry: ml.LatLng(_miUbicacion!.latitude, _miUbicacion!.longitude),
-              iconImage: 'yo_azul', iconSize: 0.42,
-              iconRotate: _rumbo >= 0 ? _rumbo : 0));
-          _yoDesde = _miUbicacion; _yoHasta = _miUbicacion; _yoT = 1;
+              geometry: ml.LatLng(miPos.latitude, miPos.longitude),
+              iconImage: 'yo_azul', iconSize: _iz(0.42),
+              iconRotate: _rotParaMapa(_rumbo)));
+          _yoDesde = miPos; _yoHasta = miPos; _yoT = 1;
         } catch (_) {}
       }
       // Si fijaste el origen a mano, se marca aparte (verde).
@@ -1190,10 +1688,13 @@ class _HomeState extends State<Home> {
             circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
       }
       if (store.destino != null) {
-        await c.addCircle(ml.CircleOptions(
-            geometry: ml.LatLng(store.destino!.latitude, store.destino!.longitude),
-            circleRadius: 9, circleColor: '#D32F2F',
-            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+        // Alfiler profesional (en vez del círculo rojo).
+        try {
+          _pinDestino = await c.addSymbol(ml.SymbolOptions(
+              geometry: ml.LatLng(store.destino!.latitude, store.destino!.longitude),
+              iconImage: 'pin_destino', iconSize: _iz(0.5),
+              iconAnchor: 'bottom'));
+        } catch (_) {}
       }
       for (final p in store.paradas) {
         await c.addCircle(ml.CircleOptions(
@@ -1205,7 +1706,7 @@ class _HomeState extends State<Home> {
         try {
           _taxiSymbol = await c.addSymbol(ml.SymbolOptions(
               geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
-              iconImage: 'veh_auto', iconSize: 0.8));
+              iconImage: 'taxi_icon', iconSize: _iz(0.5)));
           _taxiDesde = store.posTaxi; _taxiHasta = store.posTaxi; _taxiT = 1;
         } catch (_) {}
       }
@@ -1215,10 +1716,11 @@ class _HomeState extends State<Home> {
           final cat = ch['categoria']?.toString() ?? 'auto';
           final br = (ch['bearing'] as num?)?.toDouble() ?? -1;
           try {
-            await c.addSymbol(ml.SymbolOptions(
+            final sym = await c.addSymbol(ml.SymbolOptions(
                 geometry: ml.LatLng(pos.latitude, pos.longitude),
-                iconImage: 'veh_$cat', iconSize: 0.7,
+                iconImage: 'veh_$cat', iconSize: _iz(0.42),
                 iconRotate: br >= 0 ? br : 0));
+            _simbolosChoferes.add(sym);
           } catch (_) {}
         }
       }
@@ -1246,8 +1748,6 @@ class _HomeState extends State<Home> {
   }
 
   Widget _vistaCliente() {
-    // Ajuste del punto de origen
-    if (ajustandoOrigen) return _vistaAjusteOrigen();
     // Si hay un viaje activo, mostramos el mapa en vivo completo
     if (store.estado == 'aceptado' || store.estado == 'confirmado' ||
         store.estado == 'llegado' || store.estado == 'encurso') {
@@ -1259,15 +1759,57 @@ class _HomeState extends State<Home> {
     return Column(children: [
       Expanded(flex: 5, child: Stack(children: [
         Positioned.fill(child: _mapa()),
-        Positioned(right: 12, bottom: 12,
-          child: FloatingActionButton(
-            heroTag: 'centrar-cliente',
-            tooltip: 'Centrar mi ubicación',
-            backgroundColor: Colors.white,
-            onPressed: centrarMiUbicacion,
-            child: const Icon(Icons.my_location, color: CM.navy))),
+        // ---- Overlay de ajuste del punto (ENCIMA del mismo mapa, sin recrearlo) ----
+        if (ajustandoOrigen) ...[
+          Center(child: Transform.translate(
+            offset: const Offset(0, -28),
+            child: const Icon(Icons.location_pin, color: Color(0xFFE53935), size: 56,
+                shadows: [Shadow(color: Colors.black54, blurRadius: 10, offset: Offset(0, 4))]),
+          )),
+          Positioned(right: 14, bottom: 90,
+            child: Column(children: [
+              _botonZoom(Icons.add, () {
+                final c = _mlCtrl; final p = c?.cameraPosition;
+                if (c != null && p != null) c.animateCamera(ml.CameraUpdate.newLatLngZoom(p.target, p.zoom + 1));
+              }),
+              const SizedBox(height: 8),
+              _botonZoom(Icons.remove, () {
+                final c = _mlCtrl; final p = c?.cameraPosition;
+                if (c != null && p != null) c.animateCamera(ml.CameraUpdate.newLatLngZoom(p.target, p.zoom - 1));
+              }),
+            ])),
+          Positioned(left: 16, right: 16, top: 16,
+            child: Container(padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14),
+                  boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8)]),
+              child: const Row(children: [
+                Icon(Icons.pan_tool_alt, color: CM.navy),
+                SizedBox(width: 8),
+                Expanded(child: Text('Mueve el mapa. El alfiler marca el punto exacto.',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy))),
+              ]))),
+          Positioned(left: 16, right: 16, bottom: 24,
+            child: Row(children: [
+              Expanded(child: OutlinedButton(
+                style: OutlinedButton.styleFrom(padding: const EdgeInsets.all(14), backgroundColor: Colors.white),
+                onPressed: () => setState(() => ajustandoOrigen = false),
+                child: const Text('Cancelar'))),
+              const SizedBox(width: 10),
+              Expanded(child: ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: CM.gold, foregroundColor: CM.navy, padding: const EdgeInsets.all(14)),
+                onPressed: confirmarOrigenAjustado,
+                child: const Text('Confirmar punto', style: TextStyle(fontWeight: FontWeight.bold)))),
+            ])),
+        ] else
+          Positioned(right: 12, bottom: 12,
+            child: FloatingActionButton(
+              heroTag: 'centrar-cliente',
+              tooltip: 'Centrar mi ubicación',
+              backgroundColor: Colors.white,
+              onPressed: centrarMiUbicacion,
+              child: const Icon(Icons.my_location, color: CM.navy))),
       ])),
-      Expanded(
+      if (!ajustandoOrigen) Expanded(
         flex: 5,
         child: Container(
           decoration: BoxDecoration(
@@ -1276,6 +1818,7 @@ class _HomeState extends State<Home> {
             boxShadow: CM.cardShadow,
           ),
           child: SingleChildScrollView(
+            controller: _scrollPanel,
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Center(child: Container(width: 44, height: 5,
@@ -1309,13 +1852,17 @@ class _HomeState extends State<Home> {
                         fontWeight: hayDestino ? FontWeight.bold : FontWeight.normal,
                         color: hayDestino ? CM.navy : Colors.grey)),
                 ])),
-                if (hayDestino)
+                if (hayDestino) ...[
+                  IconButton(
+                    icon: const Icon(Icons.star_border, size: 22, color: CM.gold),
+                    tooltip: 'Guardar destino en favoritos',
+                    onPressed: guardarDestinoFav),
                   IconButton(icon: const Icon(Icons.clear, size: 20),
                     onPressed: () {
                       store.destino = null; store.destinoTxt = '';
                       store.ruta = []; store.km = 0; store.update();
-                    })
-                else
+                    }),
+                ] else
                   const Icon(Icons.search, color: CM.navy),
               ])),
               // Paradas intermedias
@@ -1451,12 +1998,24 @@ class _HomeState extends State<Home> {
                 Row(children: [
                   _chipPago('efectivo', '💵 Efectivo'),
                   const SizedBox(width: 8),
-                  _chipPago('transferencia', '📲 Transferencia'),
+                  _chipPago('transferencia', '📲 Transf.'),
+                  const SizedBox(width: 8),
+                  _chipPago('billetera', '💰 Billetera'),
                 ]),
                 if (store.pago == 'transferencia')
                   Padding(padding: const EdgeInsets.only(top: 6),
                     child: Text('El pago en transferencia tiene un recargo del 10%.',
                         style: TextStyle(color: Colors.orange.shade800, fontSize: 12, fontWeight: FontWeight.w600))),
+                if (store.lluvia && store.recargoLluvia > 0)
+                  Padding(padding: const EdgeInsets.only(top: 6),
+                    child: Text('🌧️ Recargo por lluvia: +${store.recargoLluvia.toStringAsFixed(0)} CUP',
+                        style: TextStyle(color: Colors.blue.shade800, fontSize: 12, fontWeight: FontWeight.w600))),
+                if (store.pago == 'billetera')
+                  Padding(padding: const EdgeInsets.only(top: 6),
+                    child: Text('Saldo: ${store.saldo.toStringAsFixed(0)} CUP${store.saldo + 0.5 < store.total ? ' · insuficiente' : ''}',
+                        style: TextStyle(
+                            color: store.saldo + 0.5 < store.total ? Colors.red.shade700 : Colors.green.shade700,
+                            fontSize: 12, fontWeight: FontWeight.w600))),
                 const SizedBox(height: 14),
                 SizedBox(width: double.infinity,
                   child: ElevatedButton(
@@ -1478,7 +2037,9 @@ class _HomeState extends State<Home> {
                       icon: const Icon(Icons.cancel, color: Colors.red),
                       label: const Text('Cancelar viaje',
                           style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold))))),
-            if (store.estado == 'ofrecido' && store.oferta != null)
+            if (store.ofertas.isNotEmpty && (store.estado == 'buscando' || store.estado == 'ofrecido'))
+              _listaOfertas(),
+            if (store.estado == 'ofrecido' && store.oferta != null && store.ofertas.isEmpty)
               _tarjetaOferta(),
             if (store.estado == 'aceptado' || store.estado == 'confirmado' ||
                 store.estado == 'llegado' || store.estado == 'encurso')
@@ -1637,8 +2198,10 @@ class _HomeState extends State<Home> {
           minMaxZoomPreference: const ml.MinMaxZoomPreference(3, 20),
           logoEnabled: false,
           attributionButtonPosition: ml.AttributionButtonPosition.bottomRight,
-          onMapCreated: (c) => _mlCtrlVivo = c,
+          trackCameraPosition: true,
+          onMapCreated: (c) { _mlCtrlVivo = c; _resetSimbolos(); },
           onStyleLoadedCallback: _estiloListoVivo,
+          onCameraMove: _onCamaraMove,
         ),
       ),
       // Tarjeta de detalles
@@ -1648,6 +2211,10 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> _estiloListoVivo() async {
+    try {
+      await _mlCtrlVivo?.symbolManager?.setIconAllowOverlap(true);
+      await _mlCtrlVivo?.symbolManager?.setTextAllowOverlap(true);
+    } catch (_) {}
     await _cargarImagenes(_mlCtrlVivo);
     await _redibujarVivo();
     _encuadrarVivo();
@@ -1663,36 +2230,46 @@ class _HomeState extends State<Home> {
       // volvería a "saltar". El ícono del taxi se crea una vez y se mueve.
     } catch (_) { return; }
     try {
-      if (store.ruta.length >= 2) {
+      // Ruta a mostrar: taxi→yo (viniendo) o taxi→destino (en viaje),
+      // recortada desde la posición actual del taxi (no deja rastro atrás).
+      var rutaDibujo = _rutaActual();
+      if (rutaDibujo.length >= 2 && _taxiRender != null) {
+        final idx = _idxMasCerca(rutaDibujo, _taxiRender!);
+        if (idx > 0) rutaDibujo = rutaDibujo.sublist(idx);
+      }
+      if (rutaDibujo.length >= 2) {
         await c.addLine(ml.LineOptions(
-            geometry: store.ruta.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
-            lineColor: '#1565C0', lineWidth: 4));
+            geometry: rutaDibujo.map((p) => ml.LatLng(p.latitude, p.longitude)).toList(),
+            lineColor: '#FFC107', lineWidth: 5));
       }
       // Crea el ícono del taxi una sola vez; luego la animación lo desliza.
       if (store.posTaxi != null && _taxiSymbol == null) {
         try {
           _taxiSymbol = await c.addSymbol(ml.SymbolOptions(
               geometry: ml.LatLng(store.posTaxi!.latitude, store.posTaxi!.longitude),
-              iconImage: 'veh_auto', iconSize: 0.8));
+              iconImage: 'taxi_icon', iconSize: _iz(0.5)));
           _taxiDesde = store.posTaxi;
           _taxiHasta = store.posTaxi;
         } catch (_) {}
       }
       // Mi ubicación (flecha azul): se crea una sola vez y se mueve interpolada.
-      if (_miUbicacion != null && _yoSymbol == null) {
+      final miPosV = _miUbicacion ?? store.origen;
+      if (miPosV != null && _yoSymbol == null) {
         try {
           _yoSymbol = await c.addSymbol(ml.SymbolOptions(
-              geometry: ml.LatLng(_miUbicacion!.latitude, _miUbicacion!.longitude),
-              iconImage: 'yo_azul', iconSize: 0.42,
-              iconRotate: _rumbo >= 0 ? _rumbo : 0));
-          _yoDesde = _miUbicacion; _yoHasta = _miUbicacion; _yoT = 1;
+              geometry: ml.LatLng(miPosV.latitude, miPosV.longitude),
+              iconImage: 'yo_azul', iconSize: _iz(0.42),
+              iconRotate: _rotParaMapa(_rumbo)));
+          _yoDesde = miPosV; _yoHasta = miPosV; _yoT = 1;
         } catch (_) {}
       }
-      if (store.destino != null) {
-        await c.addCircle(ml.CircleOptions(
-            geometry: ml.LatLng(store.destino!.latitude, store.destino!.longitude),
-            circleRadius: 9, circleColor: '#D32F2F',
-            circleStrokeColor: '#FFFFFF', circleStrokeWidth: 3));
+      if (store.destino != null && _pinDestino == null) {
+        try {
+          _pinDestino = await c.addSymbol(ml.SymbolOptions(
+              geometry: ml.LatLng(store.destino!.latitude, store.destino!.longitude),
+              iconImage: 'pin_destino', iconSize: _iz(0.5),
+              iconAnchor: 'bottom'));
+        } catch (_) {}
       }
     } catch (_) {}
   }
@@ -1732,7 +2309,10 @@ class _HomeState extends State<Home> {
           const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('${o['nombre'] ?? 'Chofer'}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: CM.navy)),
-            Text('${o['carro'] ?? ''} • ${o['chapa'] ?? ''}', style: const TextStyle(color: Colors.grey)),
+            Text('${o['carro'] ?? ''}${(o['color'] ?? '').toString().trim().isNotEmpty ? ' · ${o['color']}' : ''}',
+                style: const TextStyle(color: Colors.grey)),
+            Text('Placa: ${(o['chapa'] ?? '').toString().trim().isNotEmpty ? o['chapa'] : '—'}',
+                style: const TextStyle(color: Colors.grey)),
           ])),
           IconButton(icon: const Icon(Icons.phone, color: Colors.green),
             onPressed: () {
@@ -1740,6 +2320,10 @@ class _HomeState extends State<Home> {
               if (tel.isEmpty) { snack('Sin teléfono del chofer'); return; }
               Telefono.llamar(tel);
             }),
+          IconButton(
+            tooltip: 'Compartir viaje',
+            icon: const Icon(Icons.share, color: CM.navy),
+            onPressed: compartirViaje),
         ]),
         if (store.estado == 'confirmado') _fase('🚕 En camino a recogerte', Colors.orange),
         if (store.estado == 'llegado') _fase('📍 Tu chofer llegó', Colors.green),
@@ -1769,6 +2353,41 @@ class _HomeState extends State<Home> {
           label: const Text('Cancelar viaje',
               style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)))),
       ]));
+  }
+
+  /// Comparte el viaje en vivo por WhatsApp (link que muestra el taxi).
+  Future<void> compartirViaje() async {
+    if (store.tripId == 0) { snack('No hay viaje activo'); return; }
+    try {
+      final url = await Api.compartirViaje(store.tripId);
+      final texto = Uri.encodeComponent(
+          'Estoy en un viaje con TaxiXpress. Sigue mi taxi en vivo aquí: $url');
+      await Sistema.abrirUrl('https://wa.me/?text=$texto');
+    } catch (e) {
+      snack('No se pudo compartir: $e');
+    }
+  }
+
+  /// Guarda el destino actual como favorito (Casa, Trabajo, etc.).
+  Future<void> guardarDestinoFav() async {
+    final d = store.destino;
+    if (d == null) return;
+    final c = TextEditingController();
+    final nombre = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Guardar en favoritos'),
+      content: TextField(controller: c, autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nombre (Casa, Trabajo...)', border: OutlineInputBorder())),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+        ElevatedButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Guardar')),
+      ]));
+    if (nombre == null || nombre.isEmpty) return;
+    try {
+      await Api.agregarFavorito(nombre: nombre, lat: d.latitude, lng: d.longitude, direccion: store.destinoTxt);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Guardado en favoritos: $nombre')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
   }
 
   /// Abre el buscador de destino. Al volver con punto, traza la ruta.
@@ -1841,6 +2460,69 @@ class _HomeState extends State<Home> {
     return u.startsWith('http') ? u : Api.base + u;
   }
 
+  Widget _listaOfertas() {
+    return Container(margin: const EdgeInsets.only(top: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('🚗 ${store.ofertas.length} chofer${store.ofertas.length > 1 ? 'es' : ''} — elige con quién irte',
+              style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+          const SizedBox(height: 6),
+          ...store.ofertas.map((o) {
+            final f = _urlFoto(o['foto']?.toString());
+            final r = (o['rating'] as num?)?.toDouble() ?? 0;
+            return Container(margin: const EdgeInsets.only(bottom: 8), padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(color: Colors.white,
+                    border: Border.all(color: CM.gold, width: 2), borderRadius: BorderRadius.circular(10)),
+                child: Row(children: [
+                  CircleAvatar(radius: 24, backgroundImage: f.isNotEmpty ? NetworkImage(f) : null,
+                      child: f.isEmpty ? const Icon(Icons.person) : null),
+                  const SizedBox(width: 8),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${o['nombre'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    Text('★ ${r.toStringAsFixed(1)} · ${o['carro'] ?? ''} · ${o['chapa'] ?? ''}',
+                        style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                    Text('📞 ${o['telefono'] ?? ''}', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+                  ])),
+                  ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: Colors.green, foregroundColor: Colors.white),
+                      onPressed: () => elegirChofer((o['driverId'] ?? '').toString()),
+                      child: const Text('ELEGIR')),
+                ]));
+          }),
+          Align(alignment: Alignment.centerRight, child: TextButton.icon(
+              onPressed: cancelarViaje, icon: const Icon(Icons.cancel, color: Colors.red, size: 18),
+              label: const Text('Cancelar viaje', style: TextStyle(color: Colors.red)))),
+        ]));
+  }
+
+  Future<void> elegirChofer(String driverId) async {
+    // Guarda los datos del chofer elegido (para la tarjeta "en camino").
+    try {
+      final o = store.ofertas.firstWhere((x) => (x['driverId'] ?? '').toString() == driverId);
+      final veh = [o['marca'], o['modelo']].where((e) => e != null && e.toString().trim().isNotEmpty).join(' ').trim();
+      store.oferta = {
+        'nombre': o['nombre'],
+        'carro': veh.isNotEmpty ? veh : (o['carro'] ?? ''),
+        'color': (o['color'] ?? '').toString(),
+        'chapa': o['chapa'],
+        'tel': o['telefono'],
+        'foto': o['foto'],
+        'rating': (o['rating'] as num?) ?? 0,
+        'n': (o['rating_n'] ?? 0),
+      };
+      store.choferNombre = (o['nombre'] ?? '').toString();
+      store.choferId = driverId;
+      store.update();
+    } catch (_) {}
+    try {
+      await Api.elegirChofer(store.tripId, driverId);
+      store.mensaje = '✅ Chofer elegido. Esperando confirmación...';
+      store.update();
+    } catch (e) {
+      _aviso('No se pudo elegir al chofer. Reintentando…', error: true);
+      try { store.ofertas = await Api.ofertas(store.tripId); store.update(); } catch (_) {}
+    }
+  }
+
   Widget _tarjetaOferta() {
     final o = store.oferta!;
     final f = _urlFoto(o['foto']?.toString());
@@ -1880,6 +2562,196 @@ class _HomeState extends State<Home> {
           icon: const Icon(Icons.cancel, color: Colors.red, size: 18),
           label: const Text('Cancelar viaje', style: TextStyle(color: Colors.red))),
       ]));
+  }
+}
+
+// Pantalla Billetera (cliente)
+class BilleteraCliente extends StatefulWidget {
+  const BilleteraCliente({super.key});
+  @override
+  State<BilleteraCliente> createState() => _BilleteraClienteState();
+}
+
+class _BilleteraClienteState extends State<BilleteraCliente> {
+  Map<String, dynamic>? datos;
+  bool cargando = true;
+  bool enviando = false;
+  final montoRecC = TextEditingController();
+  final comprobanteC = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _cargar();
+  }
+
+  Future<void> _cargar() async {
+    try {
+      final d = await Api.billetera();
+      if (mounted) setState(() { datos = d; cargando = false; });
+    } catch (_) {
+      if (mounted) setState(() => cargando = false);
+    }
+  }
+
+  Future<void> _enviarComprobante() async {
+    final monto = double.tryParse(montoRecC.text.trim()) ?? 0;
+    if (monto <= 0) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Escribe el monto transferido'))); return; }
+    if (comprobanteC.text.trim().isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Pega el texto de tu comprobante'))); return; }
+    setState(() => enviando = true);
+    try {
+      final estado = await Api.recargarCliente(monto: monto, comprobante: comprobanteC.text.trim());
+      final ok = estado == 'aprobada';
+      if (mounted) {
+        comprobanteC.clear();
+        montoRecC.clear();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(ok
+            ? '¡Acreditado! Se sumó el saldo a tu billetera.'
+            : 'Comprobante enviado. Quedó en revisión.')));
+        if (ok) _cargar();
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+    if (mounted) setState(() => enviando = false);
+  }
+
+  Widget _filaDato(IconData icono, String etiqueta, String valor) {
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.only(left: 16, right: 4, top: 6, bottom: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(40),
+        border: Border.all(color: CM.navy.withOpacity(0.18)),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 8, offset: const Offset(0, 3))],
+      ),
+      child: Row(children: [
+        Icon(icono, color: CM.navy, size: 24),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(etiqueta, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+          SelectableText(valor, style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy, fontSize: 17)),
+        ])),
+        IconButton(
+          tooltip: 'Copiar',
+          icon: const Icon(Icons.copy_rounded, color: CM.navy),
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: valor));
+            if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Copiado: $valor')));
+          },
+        ),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final recargas = (datos?['recargas'] ?? []) as List;
+    return Scaffold(
+      backgroundColor: const Color(0xFFF3F5F9),
+      appBar: AppBar(
+        title: const Text('Mi billetera'),
+        backgroundColor: CM.navy,
+        foregroundColor: Colors.white,
+        actions: [IconButton(onPressed: _cargar, icon: const Icon(Icons.refresh))],
+      ),
+      body: cargando
+          ? const Center(child: CircularProgressIndicator())
+          : RefreshIndicator(onRefresh: _cargar, child: ListView(padding: const EdgeInsets.all(16), children: [
+              Container(padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [CM.navyLight, CM.navy], begin: Alignment.topLeft, end: Alignment.bottomRight),
+                  borderRadius: BorderRadius.circular(20)),
+                child: Column(children: [
+                  const Text('Saldo disponible', style: TextStyle(color: Colors.white70)),
+                  const SizedBox(height: 6),
+                  Text('${((datos?['saldo'] ?? 0) as num).toStringAsFixed(0)} CUP',
+                      style: const TextStyle(color: CM.gold, fontSize: 34, fontWeight: FontWeight.bold)),
+                ])),
+              const SizedBox(height: 16),
+              Container(padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Row(children: [
+                    Icon(Icons.account_balance_wallet, color: CM.navy, size: 18),
+                    SizedBox(width: 6),
+                    Text('¿Cómo recargar?', style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy, fontSize: 16)),
+                  ]),
+                  const SizedBox(height: 8),
+                  const Text('Transfiere por Transfermóvil SOLO a la tarjeta:',
+                      style: TextStyle(color: Colors.grey)),
+                  if ((datos?['pago_tarjeta'] ?? '').toString().isNotEmpty)
+                    _filaDato(Icons.credit_card, 'Tarjeta (destino de la transferencia)', '${datos?['pago_tarjeta'] ?? ''}'),
+                  if ((datos?['pago_telefono'] ?? '').toString().isNotEmpty)
+                    _filaDato(Icons.phone, 'Teléfono (solo para confirmar)', '${datos?['pago_telefono'] ?? ''}'),
+                  if ((datos?['datos_pago'] ?? '').toString().isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text('${datos?['datos_pago'] ?? ''}', style: const TextStyle(color: Colors.black54, fontSize: 12.5)),
+                  ],
+                  const SizedBox(height: 10),
+                  const Text(
+                      'Transfiere siempre a la tarjeta. El teléfono es solo para confirmar la transferencia (ahí llega el aviso del pago). El saldo se acredita automáticamente en minutos.',
+                      style: TextStyle(color: Colors.black54, fontSize: 12.5, height: 1.4)),
+                ])),
+              const SizedBox(height: 16),
+              Container(padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: const Color(0xFFFFF8E1), borderRadius: BorderRadius.circular(12), border: Border.all(color: CM.gold)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('Para que se acredite automáticamente', style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+                  const SizedBox(height: 6),
+                  const Text('Al transferir en Transfermóvil, marca la casilla "El destinatario recibe mi número de móvil" (la primera):',
+                      style: TextStyle(fontSize: 12.5, color: Colors.black87)),
+                  const SizedBox(height: 8),
+                  ClipRRect(borderRadius: BorderRadius.circular(8),
+                    child: Image.asset('assets/ejemplo_movil.png', fit: BoxFit.contain)),
+                ])),
+              const SizedBox(height: 16),
+              Container(padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('¿Ya transferiste? Envía tu comprobante',
+                      style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy, fontSize: 15)),
+                  const SizedBox(height: 8),
+                  TextField(controller: montoRecC, keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Monto transferido (CUP)', border: OutlineInputBorder())),
+                  const SizedBox(height: 10),
+                  TextField(controller: comprobanteC, maxLines: 4, minLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Copie y pegue aquí su comprobante de pago',
+                      hintText: 'Pega el texto del mensaje de la transferencia',
+                      border: OutlineInputBorder(), alignLabelWithHint: true)),
+                  const SizedBox(height: 12),
+                  SizedBox(width: double.infinity, child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: CM.gold, foregroundColor: CM.navy, padding: const EdgeInsets.all(14)),
+                    onPressed: enviando ? null : _enviarComprobante,
+                    icon: enviando ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.send),
+                    label: const Text('ENVIAR COMPROBANTE', style: TextStyle(fontWeight: FontWeight.bold)))),
+                ])),
+              const SizedBox(height: 16),
+              const Text('Mis recargas', style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy, fontSize: 16)),
+              const SizedBox(height: 8),
+              if (recargas.isEmpty)
+                const Padding(padding: EdgeInsets.all(16),
+                    child: Text('Aún no tienes recargas.', style: TextStyle(color: Colors.grey))),
+              ...recargas.map((r) {
+                final m = Map<String, dynamic>.from(r as Map);
+                final monto = ((m['monto'] ?? 0) as num).toStringAsFixed(0);
+                final estado = (m['estado'] ?? '').toString();
+                final ok = estado == 'aprobada';
+                final f = m['creado'] != null
+                    ? DateTime.fromMillisecondsSinceEpoch((m['creado'] as num).toInt()).toString().substring(0, 16)
+                    : '';
+                return Card(margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    leading: Icon(ok ? Icons.check_circle : Icons.hourglass_empty, color: ok ? Colors.green : Colors.orange),
+                    title: Text('+$monto CUP', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text('${ok ? 'Acreditada' : estado} · $f'),
+                  ));
+              }),
+              const SizedBox(height: 20),
+            ])),
+    );
   }
 }
 
@@ -2040,18 +2912,23 @@ class _HistorialViajesState extends State<HistorialViajes> {
         itemBuilder: (_, i) {
           final v = Map<String, dynamic>.from(viajes![i] as Map);
           final est = (v['status'] ?? '').toString();
+          final oDir = (v['oDireccion'] ?? '').toString().trim();
+          final dDir = (v['dDireccion'] ?? '').toString().trim();
+          final oLinea = '📍 ${oDir.isNotEmpty ? oDir : 'Origen'}';
+          final dLinea = '🏁 ${dDir.isNotEmpty ? dDir : 'Destino'}';
           return Card(
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             child: ListTile(
+              onTap: () => mostrarTicket(context, v),
               leading: CircleAvatar(backgroundColor: CM.navy,
                   child: const Icon(Icons.local_taxi, color: CM.gold, size: 20)),
               title: Text('${(v['km'] as num?)?.toStringAsFixed(1) ?? '-'} km • ${(v['precio'] as num?)?.toStringAsFixed(0) ?? '-'} CUP',
                   style: const TextStyle(fontWeight: FontWeight.bold)),
               subtitle: Text(
                   '${fecha((v['creado'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch)}\n'
-                  '📍 ${v['oLat']}, ${v['oLng']} → 🏁 ${v['dLat']}, ${v['dLng']}\n'
+                  '$oLinea\n$dLinea\n'
                   'Chofer: ${v['driverNombre'] ?? '—'}${v['estrellas'] != null ? " • ★${v['estrellas']}" : ""}'),
-              isThreeLine: true,
+              isThreeLine: false,
               trailing: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(color: colorEstado(est).withOpacity(0.15),
                     borderRadius: BorderRadius.circular(8)),
@@ -2075,6 +2952,17 @@ class _BuscarDestinoState extends State<BuscarDestino> {
   final q = TextEditingController();
   List<Map<String, dynamic>> res = [];
   bool buscando = false;
+  List<Map<String, dynamic>> favs = [];
+
+  @override
+  void initState() { super.initState(); _cargarFavs(); }
+
+  Future<void> _cargarFavs() async {
+    try {
+      final f = await Api.favoritos();
+      if (mounted) setState(() => favs = f);
+    } catch (_) {}
+  }
 
   Future<void> buscar() async {
     if (q.text.trim().length < 3) return;
@@ -2087,8 +2975,49 @@ class _BuscarDestinoState extends State<BuscarDestino> {
     setState(() => buscando = false);
   }
 
+  IconData _iconoFav(String n) {
+    final s = n.toLowerCase();
+    if (s.contains('casa') || s.contains('home')) return Icons.home;
+    if (s.contains('trabajo') || s.contains('oficina')) return Icons.work;
+    return Icons.star;
+  }
+
+  void _elegirFav(Map<String, dynamic> f) {
+    Navigator.pop(context, {
+      'lat': f['lat'], 'lng': f['lng'], 'nombre': f['nombre'],
+    });
+  }
+
+  Future<void> _guardarFav(Map<String, dynamic> lugar) async {
+    final nombre = await _pedirNombre();
+    if (nombre == null) return;
+    try {
+      await Api.agregarFavorito(
+        nombre: nombre, lat: (lugar['lat'] as num).toDouble(),
+        lng: (lugar['lng'] as num).toDouble(), direccion: lugar['nombre'].toString());
+      _cargarFavs();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Guardado en favoritos: $nombre')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  Future<String?> _pedirNombre() async {
+    final c = TextEditingController();
+    return showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Guardar en favoritos'),
+      content: TextField(controller: c, autofocus: true,
+          decoration: const InputDecoration(labelText: 'Nombre (Casa, Trabajo, Otro...)', border: OutlineInputBorder())),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancelar')),
+        ElevatedButton(onPressed: () => Navigator.pop(ctx, c.text.trim()),
+            child: const Text('Guardar')),
+      ]));
+  }
+
   @override
   Widget build(BuildContext context) {
+    final escribiendo = q.text.trim().length >= 3;
     return Scaffold(
       appBar: AppBar(title: const Text('¿A dónde quieres ir?'),
           backgroundColor: CM.navy, foregroundColor: Colors.white),
@@ -2100,13 +3029,36 @@ class _BuscarDestinoState extends State<BuscarDestino> {
               prefixIcon: const Icon(Icons.search, color: CM.navy),
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
             ),
-            onChanged: (_) => buscar(),
+            onChanged: (_) => setState(() => buscar()),
             onSubmitted: (_) => buscar())),
         if (buscando) const LinearProgressIndicator(),
+        // Favoritos (solo cuando no estás escribiendo)
+        if (!escribiendo && favs.isNotEmpty)
+          Padding(padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Favoritos', style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy, fontSize: 13)),
+              const SizedBox(height: 6),
+              ...favs.map((f) => ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(backgroundColor: CM.gold.withOpacity(0.25),
+                    child: Icon(_iconoFav(f['nombre'].toString()), color: CM.navy, size: 20)),
+                title: Text(f['nombre'].toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: (f['direccion'] ?? '').toString().isEmpty ? null
+                    : Text(f['direccion'].toString(), maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: IconButton(icon: const Icon(Icons.delete_outline, size: 20, color: Colors.red),
+                    onPressed: () async {
+                      await Api.eliminarFavorito((f['id'] as num).toInt());
+                      _cargarFavs();
+                    }),
+                onTap: () => _elegirFav(f),
+              )),
+              const Divider(),
+            ])),
         Expanded(
           child: res.isEmpty
-              ? const Center(child: Text('Escribe al menos 3 letras.\nEj: Vedado, Coppelia, Aeropuerto.',
-                  textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)))
+              ? Center(child: Text(escribiendo ? 'Buscando...' : 'Escribe al menos 3 letras.\nEj: Vedado, Coppelia, Aeropuerto.',
+                  textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)))
               : ListView.builder(
                   itemCount: res.length,
                   itemBuilder: (_, i) => ListTile(
@@ -2116,6 +3068,10 @@ class _BuscarDestinoState extends State<BuscarDestino> {
                       'lat': res[i]['lat'], 'lng': res[i]['lng'],
                       'nombre': res[i]['nombre'],
                     }),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.star_border, color: CM.gold),
+                      tooltip: 'Guardar en favoritos',
+                      onPressed: () => _guardarFav(res[i])),
                   ),
                 ),
         ),
@@ -2127,6 +3083,488 @@ class _BuscarDestinoState extends State<BuscarDestino> {
               onPressed: () => Navigator.pop(context, {'enMapa': true}),
             ))),
       ]),
+    );
+  }
+}
+
+// ---------------- RESERVAR VIAJE (cliente) ----------------
+class ReservarViaje extends StatefulWidget {
+  const ReservarViaje({super.key});
+  @override
+  State<ReservarViaje> createState() => _ReservarViajeState();
+}
+
+class _ReservarViajeState extends State<ReservarViaje> {
+  DateTime? _fecha;
+  TimeOfDay? _hora;
+  String _vehiculo = 'auto';
+  String _pago = 'efectivo';
+  bool enviando = false;
+  List<Map<String, dynamic>> misReservas = [];
+  bool cargando = true;
+  // Modo: 0 = viaje normal (por km), 1 = servicio fijo
+  int _modo = 0;
+  // Servicios fijos
+  List<Map<String, dynamic>> servicios = [];
+  Map<String, dynamic>? _servSel;     // servicio elegido
+  String _vehFijo = 'auto';           // vehículo del servicio fijo
+
+  @override
+  void initState() {
+    super.initState();
+    _vehiculo = store.tipoSel;
+    _pago = store.pago;
+    _cargar();
+    _cargarServicios();
+  }
+
+  Future<void> _cargarServicios() async {
+    try {
+      final t = await Api.tarifasFijas();
+      if (mounted) setState(() => servicios = t);
+    } catch (_) {}
+  }
+
+  Future<void> _cargar() async {
+    try {
+      final r = await Api.misReservas();
+      if (mounted) setState(() { misReservas = r; cargando = false; });
+    } catch (_) {
+      if (mounted) setState(() => cargando = false);
+    }
+  }
+
+  Future<void> _elegirFecha() async {
+    final hoy = DateTime.now();
+    final f = await showDatePicker(context: context, initialDate: hoy,
+        firstDate: hoy, lastDate: hoy.add(const Duration(days: 60)));
+    if (f != null) setState(() => _fecha = f);
+  }
+
+  Future<void> _elegirHora() async {
+    final h = await showTimePicker(context: context, initialTime: TimeOfDay.now());
+    if (h != null) setState(() => _hora = h);
+  }
+
+  // Precio USD del servicio fijo según el vehículo (confort +5).
+  double _precioFijo(Map<String, dynamic> s, String veh) {
+    final base = (s['precioUsd'] as num?)?.toDouble() ?? 0;
+    return veh == 'confort' ? base + 5 : base;
+  }
+
+  String get _fechaTxt {
+    if (_fecha == null) return '';
+    final p = (int n) => n.toString().padLeft(2, '0');
+    return '${p(_fecha!.day)}/${p(_fecha!.month)}/${_fecha!.year}';
+  }
+  String get _horaTxt {
+    if (_hora == null) return '';
+    final p = (int n) => n.toString().padLeft(2, '0');
+    return '${p(_hora!.hour)}:${p(_hora!.minute)}';
+  }
+
+  int? get _cuandoMs {
+    if (_fecha == null || _hora == null) return null;
+    return DateTime(_fecha!.year, _fecha!.month, _fecha!.day, _hora!.hour, _hora!.minute).millisecondsSinceEpoch;
+  }
+
+  bool _validaFechaHora() {
+    if (_fecha == null || _hora == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Elige la fecha y la hora.')));
+      return false;
+    }
+    if (_cuandoMs! < DateTime.now().millisecondsSinceEpoch) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('La hora ya pasó. Elige una futura.')));
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _reservarNormal() async {
+    if (store.origen == null || store.destino == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Marca el origen y el destino en la pestaña Inicio primero.')));
+      return;
+    }
+    if (!_validaFechaHora()) return;
+    setState(() => enviando = true);
+    try {
+      await Api.crearReserva(
+        oLat: store.origen!.latitude, oLng: store.origen!.longitude,
+        dLat: store.destino!.latitude, dLng: store.destino!.longitude,
+        km: store.km, vehiculo: _vehiculo, pago: _pago,
+        oDireccion: store.origenTxt, dDireccion: store.destinoTxt,
+        fecha: _fechaTxt, hora: _horaTxt, cuando: _cuandoMs,
+        pasajeros: store.pasajeros, mascotas: store.mascotas, equipaje: store.equipaje);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reserva enviada. Los choferes fueron avisados.')));
+      await _cargar();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+    if (mounted) setState(() => enviando = false);
+  }
+
+  Future<void> _reservarFijo() async {
+    if (_servSel == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Elige un servicio.')));
+      return;
+    }
+    if (!_validaFechaHora()) return;
+    setState(() => enviando = true);
+    try {
+      await Api.crearReservaFija(
+        tarifaId: (_servSel!['id'] as num).toInt(),
+        vehiculo: _vehFijo, pago: _pago,
+        fecha: _fechaTxt, hora: _horaTxt, cuando: _cuandoMs,
+        pasajeros: store.pasajeros, mascotas: store.mascotas, equipaje: store.equipaje);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Reserva enviada. Los choferes fueron avisados.')));
+      await _cargar();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+    if (mounted) setState(() => enviando = false);
+  }
+
+  Future<void> _cancelar(int id) async {
+    final ok = await showDialog<bool>(context: context, builder: (_) => AlertDialog(
+      title: const Text('Cancelar reserva'),
+      content: const Text('¿Seguro que quieres cancelar esta reserva?'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('No')),
+        ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(context, true), child: const Text('Sí, cancelar')),
+      ]));
+    if (ok != true) return;
+    try { await Api.cancelarReserva(id); _cargar(); } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+  }
+
+  String _etiquetaVeh(String id) {
+    switch (id) {
+      case 'moto': return '🏍️ Moto';
+      case 'triciclo': return '🚲 Triciclo';
+      case 'confort': return '🚙 Confort';
+      default: return '🚗 Auto básico';
+    }
+  }
+
+  Widget _selectorFechaHora() => Row(children: [
+    Expanded(child: OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(padding: const EdgeInsets.all(14)),
+      onPressed: _elegirFecha,
+      icon: const Icon(Icons.calendar_today, color: CM.navy),
+      label: Text(_fecha == null ? 'Fecha' : _fechaTxt,
+          style: const TextStyle(color: CM.navy, fontWeight: FontWeight.bold)))),
+    const SizedBox(width: 10),
+    Expanded(child: OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(padding: const EdgeInsets.all(14)),
+      onPressed: _elegirHora,
+      icon: const Icon(Icons.access_time, color: CM.navy),
+      label: Text(_hora == null ? 'Hora' : _horaTxt,
+          style: const TextStyle(color: CM.navy, fontWeight: FontWeight.bold)))),
+  ]);
+
+  Widget _selectorPago() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    const Text('Pago', style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+    const SizedBox(height: 8),
+    Wrap(spacing: 8, children: ['efectivo', 'transferencia'].map((c) {
+      return ChoiceChip(label: Text(c == 'efectivo' ? 'Efectivo' : 'Transferencia'),
+          selected: _pago == c, onSelected: (_) => setState(() => _pago = c));
+    }).toList()),
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final origenOk = store.origen != null && store.destino != null;
+    return RefreshIndicator(
+      onRefresh: () async { await _cargar(); await _cargarServicios(); },
+      child: ListView(padding: const EdgeInsets.all(16), children: [
+        const Text('Reservar un viaje', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: CM.navy)),
+        const SizedBox(height: 4),
+        const Text('Elige día y hora, y un chofer te confirmará.', style: TextStyle(color: Colors.grey)),
+        const SizedBox(height: 14),
+        // Selector de modo
+        SegmentedButton<int>(
+          segments: const [
+            ButtonSegment(value: 0, label: Text('Normal'), icon: Icon(Icons.route)),
+            ButtonSegment(value: 1, label: Text('Servicio fijo'), icon: Icon(Icons.flight_takeoff)),
+          ],
+          selected: {_modo},
+          onSelectionChanged: (s) => setState(() => _modo = s.first),
+        ),
+        const SizedBox(height: 16),
+
+        if (_modo == 0) ...[
+          // ----- Viaje normal -----
+          Container(padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(14)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.trip_origin, size: 18, color: Colors.green),
+                const SizedBox(width: 8),
+                Expanded(child: Text(origenOk ? store.origenTxt : 'Marca el origen en Inicio',
+                    style: const TextStyle(fontWeight: FontWeight.w600))),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                const Icon(Icons.place, size: 18, color: Colors.red),
+                const SizedBox(width: 8),
+                Expanded(child: Text(origenOk ? store.destinoTxt : 'Marca el destino en Inicio',
+                    style: const TextStyle(fontWeight: FontWeight.w600))),
+              ]),
+              if (!origenOk) const Padding(padding: EdgeInsets.only(top: 8),
+                  child: Text('Ve a Inicio, marca origen y destino, y vuelve aquí.',
+                      style: TextStyle(color: Colors.orange, fontSize: 12.5))),
+            ])),
+          const SizedBox(height: 16),
+          _selectorFechaHora(),
+          const SizedBox(height: 16),
+          const Text('Vehículo', style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: ['auto', 'moto', 'triciclo', 'confort'].map((c) {
+            return ChoiceChip(label: Text(_etiquetaVeh(c)), selected: _vehiculo == c,
+                onSelected: (_) => setState(() => _vehiculo = c));
+          }).toList()),
+          const SizedBox(height: 14),
+          _selectorPago(),
+          const SizedBox(height: 20),
+          SizedBox(width: double.infinity, child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white, padding: const EdgeInsets.all(15)),
+            onPressed: enviando ? null : _reservarNormal,
+            icon: enviando ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.event_available),
+            label: Text(enviando ? 'ENVIANDO...' : 'RESERVAR VIAJE',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)))),
+        ] else ...[
+          // ----- Servicio fijo -----
+          const Text('Elige el servicio', style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+          const SizedBox(height: 8),
+          if (servicios.isEmpty)
+            const Text('No hay servicios fijos disponibles ahora.', style: TextStyle(color: Colors.grey))
+          else
+            ...servicios.map((s) {
+              final sel = _servSel != null && _servSel!['id'] == s['id'];
+              return Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: sel ? CM.gold : Colors.black12, width: sel ? 2 : 1)),
+                child: ListTile(
+                  leading: Icon((s['tipo'] ?? '') == 'interprovincial' ? Icons.directions_bus : Icons.flight_takeoff, color: CM.navy),
+                  title: Text('${s['nombre']}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text('${s['oTexto'] ?? ''} → ${s['dTexto'] ?? ''}'),
+                  trailing: sel ? const Icon(Icons.check_circle, color: CM.gold) : null,
+                  onTap: () => setState(() { _servSel = s; _vehFijo = 'auto'; }),
+                ),
+              );
+            }),
+          const SizedBox(height: 12),
+          if (_servSel != null) ...[
+            const Text('Vehículo', style: TextStyle(fontWeight: FontWeight.bold, color: CM.navy)),
+            const SizedBox(height: 8),
+            ...['auto', 'confort'].map((c) {
+              final sel = _vehFijo == c;
+              final precio = _precioFijo(_servSel!, c);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: InkWell(
+                  onTap: () => setState(() => _vehFijo = c),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: sel ? CM.gold.withOpacity(0.18) : Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: sel ? CM.gold : Colors.black12, width: sel ? 2 : 1)),
+                    child: Row(children: [
+                      Icon(c == 'confort' ? Icons.local_taxi : Icons.directions_car, color: CM.navy),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(_etiquetaVeh(c),
+                          style: const TextStyle(fontWeight: FontWeight.bold, color: CM.navy))),
+                      Text('\$${precio.toStringAsFixed(0)} USD',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17, color: Colors.green)),
+                    ]),
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(height: 10),
+            Container(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(12)),
+              child: Row(children: [
+                const Icon(Icons.info_outline, size: 16, color: Colors.grey),
+                const SizedBox(width: 6),
+                Text('Precio final: \$${_precioFijo(_servSel!, _vehFijo).toStringAsFixed(0)} USD',
+                    style: const TextStyle(color: CM.navy, fontWeight: FontWeight.bold)),
+              ])),
+          ],
+          const SizedBox(height: 16),
+          _selectorFechaHora(),
+          const SizedBox(height: 16),
+          _selectorPago(),
+          const SizedBox(height: 20),
+          SizedBox(width: double.infinity, child: ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white, padding: const EdgeInsets.all(15)),
+            onPressed: (enviando || _servSel == null) ? null : _reservarFijo,
+            icon: enviando ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.event_available),
+            label: Text(enviando ? 'ENVIANDO...' : 'RESERVAR SERVICIO',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)))),
+        ],
+
+        const SizedBox(height: 26),
+        const Text('Mis reservas', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: CM.navy)),
+        const SizedBox(height: 8),
+        if (cargando) const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()))
+        else if (misReservas.isEmpty)
+          const Text('No tienes reservas todavía.', style: TextStyle(color: Colors.grey))
+        else
+          ...misReservas.map((r) {
+            final est = (r['status'] ?? '').toString();
+            final color = est == 'confirmada' ? Colors.green : est == 'cancelada' ? Colors.red : Colors.orange;
+            final esFija = ((r['km'] as num?)?.toDouble() ?? 0) == 0;
+            return Card(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  const Icon(Icons.event, size: 18, color: CM.navy),
+                  const SizedBox(width: 6),
+                  Expanded(child: Text('${r['fecha'] ?? ''}  ${r['hora'] ?? ''}',
+                      style: const TextStyle(fontWeight: FontWeight.bold))),
+                  Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(color: color.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(20)),
+                    child: Text(est == 'confirmada' ? 'Confirmada' : est == 'disponible' ? 'Esperando chofer' : 'Cancelada',
+                        style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 11.5))),
+                ]),
+                const SizedBox(height: 6),
+                Text('📍 ${r['oDireccion'] ?? 'Origen'}', style: const TextStyle(fontSize: 13.5)),
+                Text('🏁 ${r['dDireccion'] ?? 'Destino'}', style: const TextStyle(fontSize: 13.5)),
+                if (esFija)
+                  Text('💵 \$${((r['precio'] as num?)?.toStringAsFixed(0)) ?? '0'} USD · ${_etiquetaVeh((r['vehiculo'] ?? 'auto').toString())}',
+                      style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 13)),
+                if (est == 'confirmada' && (r['driverNombre'] ?? '').toString().isNotEmpty)
+                  Padding(padding: const EdgeInsets.only(top: 4),
+                    child: Text('🚕 Chofer: ${r['driverNombre']} · ${r['carro'] ?? ''} ${r['chapa'] ?? ''}',
+                        style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 13))),
+                if (est == 'disponible' || est == 'confirmada')
+                  Align(alignment: Alignment.centerRight,
+                    child: TextButton(onPressed: () => _cancelar((r['id'] as num).toInt()),
+                        child: const Text('Cancelar', style: TextStyle(color: Colors.red)))),
+              ])),
+            );
+          }),
+      ]),
+    );
+  }
+}
+
+// ---------------- SERVICIOS CON TARIFA FIJA (cliente) ----------------
+class ServiciosFijos extends StatefulWidget {
+  const ServiciosFijos({super.key});
+  @override
+  State<ServiciosFijos> createState() => _ServiciosFijosState();
+}
+
+class _ServiciosFijosState extends State<ServiciosFijos> {
+  List<Map<String, dynamic>> tarifas = [];
+  bool cargando = true;
+  bool enviando = false;
+
+  @override
+  void initState() { super.initState(); _cargar(); }
+
+  Future<void> _cargar() async {
+    try {
+      final t = await Api.tarifasFijas();
+      if (mounted) setState(() { tarifas = t; cargando = false; });
+    } catch (_) {
+      if (mounted) setState(() => cargando = false);
+    }
+  }
+
+  String _etiquetaVeh(String id) {
+    switch (id) {
+      case 'moto': return '🏍️ Moto';
+      case 'triciclo': return '🚲 Triciclo';
+      case 'confort': return '🚙 Confort';
+      default: return '🚗 Auto básico';
+    }
+  }
+
+  Future<void> _pedir(Map<String, dynamic> t) async {
+    // Confirmación con método de pago
+    final pago = await showModalBottomSheet<String>(context: context, builder: (_) => SafeArea(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Padding(padding: const EdgeInsets.all(14),
+          child: Text('${t['nombre']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: CM.navy), textAlign: TextAlign.center)),
+        Text('\$${(t['precioUsd'] as num?)?.toStringAsFixed(0) ?? '0'} USD · ${t['oTexto'] ?? ''} → ${t['dTexto'] ?? ''}',
+          textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+        const SizedBox(height: 10),
+        ListTile(leading: const Icon(Icons.payments, color: Colors.green), title: const Text('Efectivo'),
+          onTap: () => Navigator.pop(context, 'efectivo')),
+        ListTile(leading: const Icon(Icons.transfer_within_a_station, color: CM.navy), title: const Text('Transferencia'),
+          onTap: () => Navigator.pop(context, 'transferencia')),
+        const SizedBox(height: 8),
+      ])));
+    if (pago == null) return;
+    setState(() => enviando = true);
+    try {
+      await Api.pedirViajeFijo(tarifaId: (t['id'] as num).toInt(), pago: pago,
+          pasajeros: store.pasajeros, mascotas: store.mascotas, equipaje: store.equipaje);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Solicitud enviada. Un chofer te confirmará.')));
+      Navigator.pop(context);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    }
+    if (mounted) setState(() => enviando = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Servicios con tarifa fija'),
+          backgroundColor: CM.navy, foregroundColor: Colors.white),
+      body: cargando
+          ? const Center(child: CircularProgressIndicator())
+          : tarifas.isEmpty
+              ? const Center(child: Padding(padding: EdgeInsets.all(30),
+                  child: Text('No hay servicios con tarifa fija disponibles ahora.',
+                      textAlign: TextAlign.center, style: TextStyle(color: Colors.grey))))
+              : ListView(padding: const EdgeInsets.all(14), children: [
+                  const Text('Elige un servicio y un chofer te lo confirma.',
+                      style: TextStyle(color: Colors.grey)),
+                  const SizedBox(height: 12),
+                  ...tarifas.map((t) => Card(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        Icon(t['tipo'] == 'interprovincial' ? Icons.directions_bus : Icons.flight_takeoff, color: CM.navy),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text('${t['nombre']}',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: CM.navy))),
+                        Text('\$${(t['precioUsd'] as num?)?.toStringAsFixed(0) ?? '0'}',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20, color: Colors.green)),
+                        const Text(' USD', style: TextStyle(color: Colors.grey, fontSize: 12)),
+                      ]),
+                      const SizedBox(height: 6),
+                      Text('📍 ${t['oTexto'] ?? ''}', style: const TextStyle(fontSize: 14)),
+                      Text('🏁 ${t['dTexto'] ?? ''}', style: const TextStyle(fontSize: 14)),
+                      const SizedBox(height: 4),
+                      Text(_etiquetaVeh((t['vehiculo'] ?? 'auto').toString()), style: const TextStyle(color: Colors.grey, fontSize: 13)),
+                      const SizedBox(height: 10),
+                      SizedBox(width: double.infinity, child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: CM.navy, foregroundColor: Colors.white, padding: const EdgeInsets.all(13)),
+                        onPressed: enviando ? null : () => _pedir(t),
+                        icon: const Icon(Icons.check_circle),
+                        label: const Text('PEDIR ESTE SERVICIO', style: TextStyle(fontWeight: FontWeight.bold)))),
+                    ])),
+                  )),
+                ]),
     );
   }
 }

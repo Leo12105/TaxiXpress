@@ -33,6 +33,11 @@ class ApiChofer {
   static String? token;
   static io.Socket? socket;
 
+  // Cliente HTTP persistente (keep-alive) + timeout. En conexiones lentas
+  // evita repetir el handshake TLS en cada llamada y no deja colgada la UI.
+  static final http.Client _c = _TmClient();
+  static http.Client get cliente => _c;
+
   static Future<void> cargarProvincia() async {
     final id = (await SharedPreferences.getInstance()).getString('provincia_ch');
     provincia = provincias.firstWhere((p) => p.id == id, orElse: () => provincias.first);
@@ -58,6 +63,19 @@ class ApiChofer {
     token = null;
     socket?.disconnect();
     (await SharedPreferences.getInstance()).remove('token_ch');
+  }
+
+  // Estado de la sesión guardada: 'ok' | 'invalida' | 'sinred'.
+  // Solo cerramos la sesión si el token realmente no vale (no por mala red).
+  static Future<String> estadoSesion() async {
+    try {
+      final r = await _c.get(Uri.parse('$base/perfil'), headers: headers());
+      if (r.statusCode == 200) return 'ok';
+      if (r.statusCode == 401 || r.statusCode == 403) return 'invalida';
+      return 'sinred';
+    } catch (_) {
+      return 'sinred';
+    }
   }
 
   static Map<String, String> headers() =>
@@ -87,7 +105,7 @@ class ApiChofer {
     await add('licencia_atras', licAtras);
     await add('foto_carro', fotoCarro);
     await add('foto_matricula', fotoMatricula);
-    final resp = await req.send();
+    final resp = await _c.send(req);
     final j = json.decode(await resp.stream.bytesToString());
     if (resp.statusCode != 200) throw j['error'] ?? 'error';
     return Map<String, dynamic>.from(j);
@@ -95,7 +113,7 @@ class ApiChofer {
 
   // Entrada chofer: teléfono + contraseña
   static Future<Map<String, dynamic>> login(String telefono, String clave) async {
-    final r = await http.post(Uri.parse('$base/drivers/login'),
+    final r = await _c.post(Uri.parse('$base/drivers/login'),
         headers: headers(), body: json.encode({'telefono': telefono, 'clave': clave}));
     final j = json.decode(r.body);
     if (r.statusCode != 200) throw j['error'] ?? 'error';
@@ -105,22 +123,29 @@ class ApiChofer {
 
   // Estado de la solicitud: pendiente / aprobado / rechazado
   static Future<Map<String, dynamic>> miEstado() async {
-    final r = await http.get(Uri.parse('$base/driver/estado'), headers: headers());
+    final r = await _c.get(Uri.parse('$base/driver/estado'), headers: headers());
     if (r.statusCode != 200) throw 'sin estado';
     return Map<String, dynamic>.from(json.decode(r.body));
   }
 
+  // Datos completos del chofer (para pre-llenar el formulario al corregir un rechazo)
+  static Future<Map<String, dynamic>> misDatos() async {
+    final r = await _c.get(Uri.parse('$base/driver/mis-datos'), headers: headers());
+    if (r.statusCode != 200) throw 'sin datos';
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+
   // Verificación de teléfono por SMS (OTP)
-  static Future<void> enviarOtp(String telefono) async {
-    final r = await http.post(Uri.parse('$base/otp/enviar'),
+  static Future<void> enviarOtp(String telefono, {String? hash}) async {
+    final r = await _c.post(Uri.parse('$base/otp/enviar'),
         headers: {'Content-Type': 'application/json'},
-        body: json.encode({'telefono': telefono}));
+        body: json.encode({'telefono': telefono, if (hash != null && hash.isNotEmpty) 'hash': hash}));
     final j = json.decode(r.body);
     if (r.statusCode != 200) throw (j['error'] ?? 'no se pudo enviar el SMS');
   }
 
   static Future<void> verificarOtp(String telefono, String codigo) async {
-    final r = await http.post(Uri.parse('$base/otp/verificar'),
+    final r = await _c.post(Uri.parse('$base/otp/verificar'),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({'telefono': telefono, 'codigo': codigo}));
     final j = json.decode(r.body);
@@ -128,50 +153,50 @@ class ApiChofer {
   }
 
   static Future<Map<String, dynamic>> version(String app) async {
-    final r = await http.get(Uri.parse('$base/version/$app'));
+    final r = await _c.get(Uri.parse('$base/version/$app'));
     if (r.statusCode != 200) throw 'sin version';
     return Map<String, dynamic>.from(json.decode(r.body));
   }
 
-  static Future<List> buscando() async {    final r = await http.get(Uri.parse('$base/trips/buscando'), headers: headers());
+  static Future<List> buscando() async {    final r = await _c.get(Uri.parse('$base/trips/buscando'), headers: headers());
     if (r.statusCode != 200) throw json.decode(r.body)['error'] ?? 'error';
     return json.decode(r.body) as List;
   }
 
   static Future<void> setOnline(bool on) async {
     try {
-      await http.post(Uri.parse('$base/driver/online'),
+      await _c.post(Uri.parse('$base/driver/online'),
           headers: headers(), body: json.encode({'online': on}));
     } catch (_) {}
   }
 
   // Elimina la propia cuenta y sus datos (requisito de Google Play).
   static Future<void> eliminarCuenta() async {
-    final r = await http.post(Uri.parse('$base/cuenta/eliminar'), headers: headers());
+    final r = await _c.post(Uri.parse('$base/cuenta/eliminar'), headers: headers());
     if (r.statusCode != 200) throw 'no se pudo eliminar la cuenta';
   }
 
   static Future<Map<String, dynamic>> aceptar(int id) async {
-    final r = await http.post(Uri.parse('$base/trips/$id/aceptar'), headers: headers());
+    final r = await _c.post(Uri.parse('$base/trips/$id/aceptar'), headers: headers());
     final j = json.decode(r.body);
     if (r.statusCode != 200) throw j['error'] ?? 'no disponible';
     return Map<String, dynamic>.from(j);
   }
 
   static Future<void> estado(int id, String est) async {
-    await http.post(Uri.parse('$base/trips/$id/estado'),
+    await _c.post(Uri.parse('$base/trips/$id/estado'),
         headers: headers(), body: json.encode({'estado': est}));
   }
 
   static Future<Map<String, dynamic>> perfil() async {
-    final r = await http.get(Uri.parse('$base/perfil'), headers: headers());
+    final r = await _c.get(Uri.parse('$base/perfil'), headers: headers());
     if (r.statusCode != 200) throw 'sin perfil';
     return Map<String, dynamic>.from(json.decode(r.body));
   }
 
   // Tarifas de todos los tipos de vehículo (para mostrar la del chofer)
   static Future<List<Map<String, dynamic>>> tarifas() async {
-    final r = await http.get(Uri.parse('$base/tarifas'));
+    final r = await _c.get(Uri.parse('$base/tarifas'));
     if (r.statusCode != 200) throw 'error tarifas';
     final j = Map<String, dynamic>.from(json.decode(r.body));
     return ((j['tipos'] ?? []) as List).map((e) => Map<String, dynamic>.from(e)).toList();
@@ -180,7 +205,8 @@ class ApiChofer {
   // Nombre de la dirección a partir de coordenadas (para mostrar direcciones)
   static Future<String> reversa(double lat, double lng) async {
     try {
-      final r = await http.get(Uri.parse('$base/reversa?lat=$lat&lng=$lng'));
+      final r = await _c.get(Uri.parse('$base/reversa?lat=$lat&lng=$lng'))
+          .timeout(const Duration(seconds: 25));
       if (r.statusCode != 200) return '';
       final j = json.decode(r.body);
       return (j['nombre'] ?? '').toString();
@@ -191,25 +217,25 @@ class ApiChofer {
 
   // ---- Ayuda en la vía ----
   static Future<void> pedirAyuda({String tipo = 'ayuda', String subtipo = ''}) async {
-    final r = await http.post(Uri.parse('$base/driver/ayuda'),
+    final r = await _c.post(Uri.parse('$base/driver/ayuda'),
         headers: headers(), body: json.encode({'tipo': tipo, 'subtipo': subtipo}));
     if (r.statusCode != 200) throw 'no se pudo pedir ayuda';
   }
 
   static Future<void> ayudaVoy(int id) async {
     try {
-      await http.post(Uri.parse('$base/driver/ayuda/voy'),
+      await _c.post(Uri.parse('$base/driver/ayuda/voy'),
           headers: headers(), body: json.encode({'id': id}));
     } catch (_) {}
   }
 
   static Future<void> cerrarAyuda() async {
-    try { await http.post(Uri.parse('$base/driver/ayuda/cerrar'), headers: headers()); } catch (_) {}
+    try { await _c.post(Uri.parse('$base/driver/ayuda/cerrar'), headers: headers()); } catch (_) {}
   }
 
   static Future<Map<String, dynamic>?> miAyuda() async {
     try {
-      final r = await http.get(Uri.parse('$base/driver/mi-ayuda'), headers: headers());
+      final r = await _c.get(Uri.parse('$base/driver/mi-ayuda'), headers: headers());
       if (r.statusCode != 200) return null;
       final j = json.decode(r.body);
       return j is Map ? Map<String, dynamic>.from(j) : null;
@@ -219,14 +245,14 @@ class ApiChofer {
   }
 
   static Future<List<Map<String, dynamic>>> ayudasActivas() async {
-    final r = await http.get(Uri.parse('$base/driver/ayuda/activas'), headers: headers());
+    final r = await _c.get(Uri.parse('$base/driver/ayuda/activas'), headers: headers());
     if (r.statusCode != 200) return [];
     return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
   static Future<String> whatsapp() async {
     try {
-      final r = await http.get(Uri.parse('$base/driver/whatsapp'), headers: headers());
+      final r = await _c.get(Uri.parse('$base/driver/whatsapp'), headers: headers());
       if (r.statusCode != 200) return '';
       return (json.decode(r.body)['url'] ?? '').toString();
     } catch (_) {
@@ -236,24 +262,26 @@ class ApiChofer {
 
   // ---- Billetera ----
   static Future<Map<String, dynamic>> billetera() async {
-    final r = await http.get(Uri.parse('$base/driver/billetera'), headers: headers());
+    final r = await _c.get(Uri.parse('$base/driver/billetera'), headers: headers());
     if (r.statusCode != 200) throw 'error billetera';
     return Map<String, dynamic>.from(json.decode(r.body));
   }
 
-  static Future<void> recargar(double monto, String comprobantePath) async {
-    final req = http.MultipartRequest('POST', Uri.parse('$base/driver/recarga'));
-    if (token != null) req.headers['Authorization'] = 'Bearer $token';
-    req.fields['monto'] = monto.toStringAsFixed(0);
-    req.files.add(await http.MultipartFile.fromPath('comprobante', comprobantePath));
-    final resp = await req.send();
-    final j = json.decode(await resp.stream.bytesToString());
-    if (resp.statusCode != 200) throw j['error'] ?? 'error recarga';
+  static Future<String> recargar(double monto, String comprobante) async {
+    final r = await _c.post(Uri.parse('$base/driver/recarga'),
+        headers: headers(),
+        body: json.encode({'monto': monto.toStringAsFixed(0), 'comprobante': comprobante}));
+    if (r.statusCode != 200) {
+      String err = 'error recarga';
+      try { err = (json.decode(r.body)['error'] ?? err).toString(); } catch (_) {}
+      throw err;
+    }
+    try { return (json.decode(r.body)['estado'] ?? 'pendiente').toString(); } catch (_) { return 'pendiente'; }
   }
 
-  static Future<void> guardarPerfil({String? nombre, String? carro, String? chapa}) async {
-    await http.put(Uri.parse('$base/perfil'), headers: headers(),
-        body: json.encode({'nombre': nombre, 'carro': carro, 'chapa': chapa}));
+  static Future<void> guardarPerfil({String? nombre, String? carro, String? chapa, double? radioKm, bool? radioTodos}) async {
+    await _c.put(Uri.parse('$base/perfil'), headers: headers(),
+        body: json.encode({'nombre': nombre, 'carro': carro, 'chapa': chapa, 'radio_km': radioKm, 'radio_todos': radioTodos}));
   }
 
   static Future<String> subirFoto(String pathLocal, String tipo) async {
@@ -261,7 +289,7 @@ class ApiChofer {
       ..headers.addAll(headers())
       ..fields['tipo'] = tipo
       ..files.add(await http.MultipartFile.fromPath('foto', pathLocal));
-    final resp = await req.send();
+    final resp = await _c.send(req);
     final j = json.decode(await resp.stream.bytesToString());
     if (resp.statusCode != 200) throw j['error'] ?? 'error foto';
     return base + (j['url'] as String);
@@ -269,7 +297,7 @@ class ApiChofer {
 
   // ---- Mi Garaje ----
   static Future<List<Map<String, dynamic>>> vehiculos() async {
-    final r = await http.get(Uri.parse('$base/driver/vehiculos'), headers: headers());
+    final r = await _c.get(Uri.parse('$base/driver/vehiculos'), headers: headers());
     if (r.statusCode != 200) return [];
     return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e)).toList();
   }
@@ -287,13 +315,13 @@ class ApiChofer {
     req.fields['chapa'] = chapa;
     req.files.add(await http.MultipartFile.fromPath('foto', foto));
     req.files.add(await http.MultipartFile.fromPath('foto_matricula', fotoMatricula));
-    final resp = await req.send();
+    final resp = await _c.send(req);
     final j = json.decode(await resp.stream.bytesToString());
     if (resp.statusCode != 200) throw j['error'] ?? 'error';
   }
 
   static Future<void> setVehiculoActivo(int id) async {
-    final r = await http.post(Uri.parse('$base/driver/vehiculo-activo'),
+    final r = await _c.post(Uri.parse('$base/driver/vehiculo-activo'),
         headers: headers(), body: json.encode({'id': id}));
     final j = json.decode(r.body);
     if (r.statusCode != 200) throw j['error'] ?? 'error';
@@ -311,18 +339,26 @@ class ApiChofer {
   }
 
   static Future<Map<String, dynamic>> estadoViaje(int id) async {
-    final r = await http.get(Uri.parse('$base/trips/$id'), headers: headers());
+    final r = await _c.get(Uri.parse('$base/trips/$id'), headers: headers());
     if (r.statusCode != 200) throw 'sin estado';
     return Map<String, dynamic>.from(json.decode(r.body));
   }
 
   // Viaje activo del chofer (para retomarlo si cerró la app).
   static Future<Map<String, dynamic>?> viajeActivo() async {
-    final r = await http.get(Uri.parse('$base/driver/viaje-activo'), headers: headers());
+    final r = await _c.get(Uri.parse('$base/driver/viaje-activo'), headers: headers());
     if (r.statusCode != 200) return null;
     final d = json.decode(r.body);
     if (d == null) return null;
     return Map<String, dynamic>.from(d as Map);
+  }
+
+  // Mis viajes (historial) del chofer, para ver los tickets.
+  static Future<List<Map<String, dynamic>>> misViajes() async {
+    final r = await _c.get(Uri.parse('$base/mis-viajes'), headers: headers());
+    if (r.statusCode != 200) throw 'sin viajes';
+    final v = json.decode(r.body) as List;
+    return v.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
   static void verViaje(int id, Function(Map) onUpdate) {
@@ -333,24 +369,73 @@ class ApiChofer {
   }
 
   // Reporta la posición del chofer (para el mapa del cliente)
-  static Future<void> enviarPos(double lat, double lng, {double? heading}) async {
+  static Future<bool> enviarPos(double lat, double lng, {double? heading}) async {
     try {
-      await http.post(Uri.parse('$base/driver/pos'),
-          headers: headers(),
-          body: json.encode({'lat': lat, 'lng': lng, if (heading != null) 'heading': heading}));
-    } catch (_) {}
+      final mapa = <String, dynamic>{'lat': lat, 'lng': lng};
+      if (heading != null) mapa['heading'] = heading;
+      final r = await _c.post(Uri.parse('$base/driver/pos'),
+          headers: headers(), body: json.encode(mapa));
+      return r.statusCode == 200;
+    } catch (_) { return false; }
   }
 
   // ---- Soporte en línea (chat con operadores) ----
   static Future<List<Map<String, dynamic>>> soporte() async {
-    final r = await http.get(Uri.parse('$base/soporte'), headers: headers());
+    final r = await _c.get(Uri.parse('$base/soporte'), headers: headers());
     if (r.statusCode != 200) throw 'sin soporte';
     return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
   static Future<void> enviarSoporte(String texto) async {
-    final r = await http.post(Uri.parse('$base/soporte'),
+    final r = await _c.post(Uri.parse('$base/soporte'),
         headers: headers(), body: json.encode({'texto': texto}));
     if (r.statusCode != 200) throw (json.decode(r.body)['error'] ?? 'no se pudo enviar');
   }
+
+  // ---- Reservas (viajes programados) ----
+  static Future<List<Map<String, dynamic>>> reservasDisponibles() async {
+    final r = await _c.get(Uri.parse('$base/reservas/disponibles'), headers: headers());
+    if (r.statusCode != 200) return [];
+    return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  static Future<List<Map<String, dynamic>>> reservasChofer() async {
+    final r = await _c.get(Uri.parse('$base/reservas/chofer'), headers: headers());
+    if (r.statusCode != 200) return [];
+    return (json.decode(r.body) as List).map((e) => Map<String, dynamic>.from(e)).toList();
+  }
+
+  static Future<Map<String, dynamic>> aceptarReserva(int id) async {
+    final r = await _c.post(Uri.parse('$base/reservas/$id/aceptar'), headers: headers());
+    final j = json.decode(r.body);
+    if (r.statusCode != 200) throw j['error'] ?? 'no disponible';
+    return Map<String, dynamic>.from(j);
+  }
+
+  static Future<void> cancelarReserva(int id) async {
+    final r = await _c.post(Uri.parse('$base/reservas/$id/cancelar'), headers: headers());
+    if (r.statusCode != 200) throw (json.decode(r.body)['error'] ?? 'no se pudo cancelar');
+  }
+
+  // ---- Notificaciones del administrador ----
+  static Future<Map<String, dynamic>> notificaciones() async {
+    final r = await _c.get(Uri.parse('$base/driver/notificaciones'), headers: headers());
+    if (r.statusCode != 200) return {'no_leidas': 0, 'notificaciones': []};
+    return Map<String, dynamic>.from(json.decode(r.body));
+  }
+  static Future<void> leerNotificacion(int id) async {
+    await _c.post(Uri.parse('$base/driver/notificacion/$id/leer'), headers: headers());
+  }
+  static Future<void> borrarNotificacion(int id) async {
+    await _c.post(Uri.parse('$base/driver/notificacion/$id/borrar'), headers: headers());
+  }
+}
+
+/// Cliente HTTP con timeout aplicado a todas las peticiones (redes lentas).
+class _TmClient extends http.BaseClient {
+  final http.Client _i = http.Client();
+  static const Duration _t = Duration(seconds: 25);
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _i.send(request).timeout(_t);
 }
